@@ -1,0 +1,128 @@
+import time
+from datetime import timedelta
+from types import SimpleNamespace
+
+import integrity
+import pendulum
+import pytest
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.sdk import DAG, Asset
+
+from conftest import DAGS_DIR
+
+DAG_FILES = sorted(DAGS_DIR.glob("ry*.py"))
+PARSE_BUDGET_S = 0.2
+
+
+def test_all_dags_import(dagbag):
+    assert dagbag.import_errors == {}
+    assert len(dagbag.dags) >= len(DAG_FILES) > 0
+
+
+def test_every_dag_follows_the_rules(dagbag):
+    found = {dag_id: integrity.dag_violations(dag) for dag_id, dag in dagbag.dags.items()}
+    assert {dag_id: v for dag_id, v in found.items() if v} == {}
+
+
+def test_dag_ids_match_their_file(dagbag):
+    for dag_id, dag in dagbag.dags.items():
+        assert dag_id.split("__")[0] in dag.fileloc, dag_id
+
+
+@pytest.mark.parametrize("path", DAG_FILES, ids=lambda path: path.stem)
+def test_source_rules(path):
+    assert integrity.source_violations(path) == []
+
+
+@pytest.mark.parametrize("path", DAG_FILES, ids=lambda path: path.stem)
+def test_parse_time(path, dagbag):
+    """The file's own work, best of three. Provider imports are warm, as `dagbag` ran first."""
+    source = compile(path.read_text(encoding="utf-8"), path, "exec")
+    timings = []
+    for _ in range(3):
+        started = time.perf_counter()
+        exec(source, {"__name__": path.stem, "__file__": str(path)})  # noqa: S102
+        timings.append(time.perf_counter() - started)
+    assert min(timings) < PARSE_BUDGET_S
+
+
+def test_asset_graph(dagbag):
+    assert integrity.asset_violations(dagbag.dags.values()) == []
+
+
+# --- The rules themselves ------------------------------------------------------------------
+
+
+def test_dag_rules_catch_a_bad_dag():
+    with DAG("bad", schedule=None, catchup=True) as bad:
+        EmptyOperator(task_id="t", owner="airflow", retries=0)
+    assert set(integrity.dag_violations(bad)) == {
+        "needs a tier:1..4 tag",
+        "needs a domain:* tag",
+        "needs doc_md",
+        "needs a static start_date",
+        "catchup is only for allow-listed interval DAGs",
+        "t: needs an owner",
+        "t: needs retries >= 1",
+        "t: needs an execution_timeout",
+    }
+
+
+def test_dag_rules_accept_a_good_dag():
+    with DAG(
+        "good",
+        schedule=None,
+        start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
+        catchup=False,
+        tags=["tier:1", "domain:test"],
+        doc_md="docs",
+    ) as good:
+        EmptyOperator(
+            task_id="t", owner="railyard", retries=1, execution_timeout=timedelta(minutes=1)
+        )
+    assert integrity.dag_violations(good) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("datetime.now()", "wall clock (datetime.now)"),
+        ("datetime.datetime.now()", "wall clock (datetime.now)"),
+        ("pendulum.now('UTC')", "wall clock (pendulum.now)"),
+        ("time.time()", "wall clock (time.time)"),
+        ("Variable.get('x')", "Variable.get belongs in the library"),
+        ("BaseHook.get_connection('x')", "BaseHook.get_connection belongs in the library"),
+    ],
+)
+def test_source_rules_catch(tmp_path, line, expected):
+    path = tmp_path / "bad.py"
+    path.write_text(f"max_active_runs = 1\nplain()\n{line}\n")
+    assert integrity.source_violations(path) == [f"line 3: {expected}"]
+
+
+def test_source_rules_require_max_active_runs(tmp_path):
+    path = tmp_path / "bad.py"
+    path.write_text("x = 1\n")
+    assert integrity.source_violations(path) == ["must set max_active_runs explicitly"]
+
+
+def asset_dag(dag_id, consumes=(), produces=()):
+    condition = None
+    if consumes:
+        names = [SimpleNamespace(name=name) for name in consumes]
+        condition = SimpleNamespace(iter_assets=lambda: [(key, None) for key in names])
+    return SimpleNamespace(
+        dag_id=dag_id,
+        timetable=SimpleNamespace(asset_condition=condition),
+        tasks=[SimpleNamespace(outlets=[Asset(name) for name in produces])],
+    )
+
+
+def test_asset_rules():
+    chain = [asset_dag("a", produces=["x"]), asset_dag("b", ["x"], ["y"]), asset_dag("c", ["y"])]
+    assert integrity.asset_violations(chain) == []
+    assert integrity.asset_violations([asset_dag("a", ["ghost"])]) == [
+        "ghost: consumed but never produced"
+    ]
+    cycle = [asset_dag("a", ["y"], ["x"]), asset_dag("b", ["x"], ["y"])]
+    assert integrity.asset_violations(cycle) == ["asset cycle through: a, b"]

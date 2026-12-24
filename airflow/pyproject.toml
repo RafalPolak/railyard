@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "railyard-airflow"
+version = "0.1.0"
+description = "Operators, checks and helpers behind the Railyard DAGs"
+requires-python = ">=3.12"
+# Runtime dependencies are Airflow and its providers: see requirements.txt.
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.mypy]
+strict = true
+# Airflow is untyped to mypy (see below), so every hook call returns Any.
+warn_return_any = false
+# Not the DAG files: they only wire tasks, and Airflow injects their untyped arguments.
+files = ["src"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["airflow.*", "confluent_kafka.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests", "tests/dags"]
+addopts = "--strict-markers --strict-config -ra"
+
+[tool.coverage.run]
+branch = true
+source = ["railyard_airflow", "dags"]
+relative_files = true
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

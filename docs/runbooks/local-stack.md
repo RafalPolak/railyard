@@ -1,0 +1,48 @@
+# Runbook: local stack
+
+## Where things are
+
+| What | Address | Login |
+|---|---|---|
+| Airflow | <http://localhost:8080> | `admin`, `AIRFLOW_ADMIN_PASSWORD` in `.env` |
+| Alert mails (Mailpit) | <http://localhost:8025> | none |
+| Warehouse (Postgres) | `localhost:15432/warehouse` | `warehouse`, `WAREHOUSE_PASSWORD` |
+| Object store (S3) | <http://localhost:8333> | `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
+| FTP / SFTP | `localhost:2121` / `localhost:2222` | users in `compose.yaml`, passwords in `.env` |
+
+Ports listen on 127.0.0.1 only. Change them in `.env`.
+
+## Something is wrong
+
+1. `just ps` shows what is not healthy, `just logs <service>` shows why.
+2. In Airflow, open the latest `ry01_signal_check` run. A red `check_*` task names the system that is down.
+3. Is a DAG missing? Look for import errors in the Airflow UI, or run `just test-py`.
+
+| Symptom | Cause and fix |
+|---|---|
+| `run "just init" first` | There is no `.env`. Run `just init` |
+| `port is already allocated` | Change the port in `.env`, then `just up` |
+| Password errors after editing `.env` | Databases keep the password they were created with. Restore it, or `just reset` (**deletes all data**) |
+| `kafka` is DOWN | You started without the `streaming` profile. Use `just up`, or set `RAILYARD_STREAMING_ENABLED=false` |
+| Certificate errors (`UnknownIssuer`, `unable to get local issuer certificate`) in uv, git, pip or Gradle | See *Antivirus HTTPS scanning* below |
+| Docker disappears about 5 minutes after Rancher Desktop starts | See *Antivirus HTTPS scanning* below |
+| SFTP `Server 'sftp' not found in known_hosts` | The `sftp` container has not published its host key yet. Run `docker compose up -d --wait` |
+
+## Antivirus HTTPS scanning
+
+Norton (Web/Mail Shield) and similar products re-sign HTTPS traffic with their own certificate. Windows trusts it, but
+tools with their own certificate list refuse it, and so does everything inside containers. Never answer this by
+switching certificate verification off.
+
+| Affected | Effect | Fix |
+|---|---|---|
+| Rancher Desktop | Its Kubernetes check on `127.0.0.1:6443` fails, and after 5 minutes it shuts Docker down | Exclude `127.0.0.1` from the scanning, or switch Kubernetes off in Rancher Desktop. Railyard does not need it |
+| Image builds, Gradle in a container | Downloads fail unless they are already cached | Exclude the package hosts, or turn HTTPS scanning off in the antivirus |
+| `uv` on Windows | `UnknownIssuer` | `uv --system-certs` |
+| Git on Windows | `unable to get local issuer certificate` | `git config --global http.sslBackend schannel` |
+
+To check, look at who issued a certificate:
+
+```
+openssl s_client -connect pypi.org:443 </dev/null | openssl x509 -noout -issuer
+```

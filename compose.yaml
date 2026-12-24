@@ -1,0 +1,372 @@
+# Railyard platform. The base file publishes no host ports and bind-mounts no source code:
+#   development: compose.override.yaml adds both (Compose loads it automatically)
+#   CI:          docker compose -f compose.yaml -f compose.ci.yaml ...
+#
+# The project name is fixed because job containers join the network by name (railyard_platform).
+name: railyard
+
+x-airflow: &airflow
+  image: railyard/airflow:dev
+  restart: unless-stopped
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: 16
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?run "just init" first}
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/simple_auth_passwords.json
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:?}
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?}
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?}@airflow-postgres/airflow
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # Connections. In production a secrets backend replaces these with no code change.
+    AIRFLOW_CONN_FTP_PARTNER_A: ftp://partner_a:${FTP_PARTNER_A_PASSWORD:?}@ftp:21
+    AIRFLOW_CONN_FTP_PARTNER_B: ftp://partner_b:${FTP_PARTNER_B_PASSWORD:?}@ftp:21
+    AIRFLOW_CONN_FTP_REGISTRY: ftp://registry:${FTP_REGISTRY_PASSWORD:?}@ftp:21
+    AIRFLOW_CONN_SFTP_INFRA_MANAGER: sftp://infra_manager:${SFTP_INFRA_MANAGER_PASSWORD:?}@sftp:22
+    AIRFLOW_CONN_WAREHOUSE: postgresql://warehouse:${WAREHOUSE_PASSWORD:?}@warehouse-postgres:5432/warehouse?connect_timeout=5
+    AIRFLOW_CONN_LEGACY_TMS: postgresql://tms:${LEGACY_TMS_PASSWORD:?}@legacy-tms-postgres:5432/tms?connect_timeout=5
+    AIRFLOW_CONN_WEATHER_API: http://wiremock:8080
+    AIRFLOW_CONN_OBJECT_STORE: >-
+      {"conn_type": "aws", "login": "${S3_ACCESS_KEY:?}", "password": "${S3_SECRET_KEY:?}",
+       "extra": {"endpoint_url": "http://seaweedfs:8333", "region_name": "us-east-1",
+                 "config_kwargs": {"connect_timeout": 5, "retries": {"max_attempts": 3}}}}
+    AIRFLOW_CONN_KAFKA_DEFAULT: >-
+      {"conn_type": "kafka", "extra": {"bootstrap.servers": "kafka:9092"}}
+    AIRFLOW_CONN_SMTP_DEFAULT: >-
+      {"conn_type": "smtp", "host": "mailpit", "port": 1025,
+       "extra": {"disable_tls": true, "disable_ssl": true, "from_email": "signalbox@railyard.test"}}
+    RAILYARD_STREAMING_ENABLED: ${RAILYARD_STREAMING_ENABLED:-true}
+    RAILYARD_ALERT_EMAIL: ${ALERT_EMAIL:-yardmaster@railyard.test}
+  volumes: &airflow-volumes
+    # Shared so the API server can show the logs of tasks that ran in the scheduler.
+    - airflow-logs:/opt/airflow/logs
+    - sftp-known-hosts:/home/airflow/.ssh:ro
+  networks: [platform]
+  depends_on: &airflow-depends
+    airflow-init: { condition: service_completed_successfully }
+
+services:
+  # --- Airflow ---------------------------------------------------------------
+  airflow-postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?}
+      POSTGRES_DB: airflow
+    volumes: ["airflow-db:/var/lib/postgresql/data"]
+    networks: [platform]
+    healthcheck: &pg-health
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+      start_interval: 1s
+
+  airflow-init:
+    <<: *airflow
+    build:
+      context: .
+      dockerfile: airflow/Dockerfile
+      target: runtime
+    restart: "no"
+    command: ["airflow", "db", "migrate"]
+    depends_on:
+      airflow-postgres: { condition: service_healthy }
+
+  airflow-apiserver:
+    <<: *airflow
+    # The simple auth manager wants a writable password file, so it cannot be a mounted secret.
+    command:
+      - bash
+      - -c
+      - |
+        umask 077
+        echo "{\"admin\": \"$$AIRFLOW_ADMIN_PASSWORD\"}" > "$$AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE"
+        exec airflow api-server
+    environment:
+      <<: *airflow-env
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+      start_interval: 3s
+
+  airflow-scheduler:
+    <<: *airflow
+    command: ["airflow", "scheduler"]
+    # The only service that can reach the Docker API, and only through the filtering proxy.
+    networks: [platform, sources, docker-api]
+    depends_on:
+      <<: *airflow-depends
+      airflow-apiserver: { condition: service_healthy }
+      docker-socket-proxy: { condition: service_healthy }
+      sftp: { condition: service_healthy }
+      # DAGs write to the migrated schema and read the created topics. Without a dependant,
+      # `up --wait` would also report these finished one-shot containers as failures.
+      db-migrate: { condition: service_completed_successfully }
+      kafka-init: { condition: service_completed_successfully, required: false }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8974/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+      start_interval: 3s
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: ["airflow", "dag-processor"]
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 90s
+      start_interval: 10s
+
+  airflow-triggerer:
+    <<: *airflow
+    command: ["airflow", "triggerer"]
+    networks: [platform, sources]
+    depends_on:
+      <<: *airflow-depends
+      airflow-apiserver: { condition: service_healthy }
+      sftp: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type TriggererJob --hostname "$${HOSTNAME}"']
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 90s
+      start_interval: 10s
+
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:3.4
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      IMAGES: 1
+      POST: 1
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    networks: [docker-api]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2375/_ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+      start_interval: 1s
+
+  # --- Platform stores -------------------------------------------------------
+  warehouse-postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: warehouse
+      POSTGRES_PASSWORD: ${WAREHOUSE_PASSWORD:?}
+      POSTGRES_DB: warehouse
+      ICEBERG_CATALOG_PASSWORD: ${ICEBERG_CATALOG_PASSWORD:?}
+    volumes:
+      - warehouse-db:/var/lib/postgresql/data
+      - ./infra/postgres/warehouse:/docker-entrypoint-initdb.d:ro
+    networks: [platform]
+    healthcheck: *pg-health
+
+  db-migrate:
+    image: flyway/flyway:13.15-alpine
+    command: ["migrate"]
+    environment:
+      FLYWAY_URL: jdbc:postgresql://warehouse-postgres:5432/warehouse
+      FLYWAY_USER: warehouse
+      FLYWAY_PASSWORD: ${WAREHOUSE_PASSWORD:?}
+      FLYWAY_DEFAULT_SCHEMA: ops
+      FLYWAY_LOCATIONS: filesystem:/flyway/sql
+    volumes: ["./jvm/db-migrations/warehouse:/flyway/sql:ro"]
+    networks: [platform]
+    depends_on:
+      warehouse-postgres: { condition: service_healthy }
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    command:
+      - mini
+      - -dir=/data
+      - -ip=seaweedfs
+      - -ip.bind=0.0.0.0
+      - -admin.ui=false
+      - -webdav=false
+      - -bucket=railyard-landing,railyard-lake,railyard-outbound,railyard-truth
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?}
+    volumes: ["seaweedfs-data:/data"]
+    networks: [platform]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
+
+  # --- Simulated sources -----------------------------------------------------
+  ftp:
+    # The publisher only ships a moving tag, so the digest is the pin.
+    image: delfer/alpine-ftp-server@sha256:b27013e7436cea343826ba7edb77aa3a8b2d22df14e366b82d10a3b0b5ecc880
+    restart: unless-stopped
+    environment:
+      USERS: >-
+        partner_a|${FTP_PARTNER_A_PASSWORD:?}
+        partner_b|${FTP_PARTNER_B_PASSWORD:?}
+        registry|${FTP_REGISTRY_PASSWORD:?}
+      MIN_PORT: 30000
+      MAX_PORT: 30009
+    volumes: ["ftp-data:/ftp"]
+    networks: [sources]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -w 2 127.0.0.1 21 </dev/null | grep -q '^220'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+      start_interval: 1s
+
+  sftp:
+    image: atmoz/sftp@sha256:cf3fbb95fb4577657af5962164a3dc020df68d56ad416014f5b9fafdec62dbb3
+    restart: unless-stopped
+    entrypoint: ["sh", "/railyard/entrypoint.sh"]
+    command: ["infra_manager:${SFTP_INFRA_MANAGER_PASSWORD:?}:1001:100:outbox"]
+    volumes:
+      - ./infra/sftp/entrypoint.sh:/railyard/entrypoint.sh:ro
+      - sftp-host-keys:/host-keys
+      - sftp-known-hosts:/known-hosts
+      - sftp-data:/home/infra_manager/outbox
+    networks: [sources]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -w 2 127.0.0.1 22 </dev/null | grep -q '^SSH-'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+      start_interval: 1s
+
+  legacy-tms-postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tms
+      POSTGRES_PASSWORD: ${LEGACY_TMS_PASSWORD:?}
+      POSTGRES_DB: tms
+    volumes: ["legacy-tms-db:/var/lib/postgresql/data"]
+    networks: [sources]
+    healthcheck: *pg-health
+
+  wiremock:
+    image: wiremock/wiremock:3.13.3-1-alpine
+    restart: unless-stopped
+    command: ["--disable-gzip"]
+    volumes: ["./infra/wiremock/mappings:/home/wiremock/mappings:ro"]
+    networks: [sources]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/__admin/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+  kafka:
+    image: apache/kafka:4.4.0
+    profiles: [streaming]
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes: ["kafka-data:/var/lib/kafka/data"]
+    networks: [sources]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
+      start_interval: 3s
+
+  kafka-init:
+    image: apache/kafka:4.4.0
+    profiles: [streaming]
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        for spec in train-running.v1:6 train-running.dlq:1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+            --topic "$${spec%:*}" --partitions "$${spec#*:}" --replication-factor 1 || exit 1
+        done
+    networks: [sources]
+    depends_on:
+      kafka: { condition: service_healthy }
+
+  # --- Alerts ----------------------------------------------------------------
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    networks: [platform]
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+      start_interval: 1s
+
+  # --- End-to-end tests (just e2e) ------------------------------------------
+  e2e:
+    image: railyard/airflow:test
+    profiles: [e2e]
+    entrypoint: ["/entrypoint", "python", "-m", "pytest", "-p", "no:cacheprovider", "/e2e"]
+    environment:
+      AIRFLOW_URL: http://airflow-apiserver:8080
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?}
+      WAREHOUSE_DSN: postgresql://warehouse:${WAREHOUSE_PASSWORD:?}@warehouse-postgres:5432/warehouse
+      MAILPIT_URL: http://mailpit:8025
+      WIREMOCK_URL: http://wiremock:8080
+    volumes: ["./e2e:/e2e:ro"]
+    networks: [platform, sources]
+
+networks:
+  platform:
+  sources:
+  docker-api:
+    internal: true
+
+volumes:
+  airflow-db:
+  airflow-logs:
+  warehouse-db:
+  seaweedfs-data:
+  ftp-data:
+  sftp-data:
+  sftp-host-keys:
+  sftp-known-hosts:
+  legacy-tms-db:
+  kafka-data:

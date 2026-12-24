@@ -1,0 +1,24 @@
+# Development additions: host ports (loopback only) and live source code.
+services:
+  airflow-apiserver:
+    ports: ["127.0.0.1:${AIRFLOW_PORT:-8080}:8080"]
+    volumes: &dev-source
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./airflow/src:/opt/railyard/src:ro
+      - ./docs/dags:/opt/railyard/docs/dags:ro
+  airflow-scheduler: { volumes: *dev-source }
+  airflow-dag-processor: { volumes: *dev-source }
+  airflow-triggerer: { volumes: *dev-source }
+  mailpit:
+    ports: ["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]
+  seaweedfs:
+    ports: ["127.0.0.1:${S3_PORT:-8333}:8333"]
+  warehouse-postgres:
+    ports: ["127.0.0.1:${WAREHOUSE_PORT:-15432}:5432"]
+  ftp:
+    # Passive ports must map one to one: the server tells clients which port to dial.
+    ports:
+      - "127.0.0.1:${FTP_PORT:-2121}:21"
+      - "127.0.0.1:30000-30009:30000-30009"
+  sftp:
+    ports: ["127.0.0.1:${SFTP_PORT:-2222}:22"]

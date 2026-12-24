@@ -1,0 +1,16 @@
+# One configuration for all Python in the repository: `just lint`, pre-commit and CI use it.
+line-length = 100
+target-version = "py312"
+src = ["airflow/src", "airflow/tests", "e2e", "scripts"]
+
+[lint]
+# AIR: Airflow 3 anti-patterns. DTZ: no naive datetimes. S: security.
+select = ["AIR", "B", "C4", "DTZ", "E", "F", "I", "N", "PT", "PTH", "RUF", "S", "SIM", "UP", "W"]
+
+[lint.per-file-ignores]
+# Tests assert, and their passwords are fake.
+"{airflow/tests,e2e}/**" = ["S101", "S105", "S106"]
+# Standard library unittest on purpose, so that nothing needs installing on the host.
+"scripts/test_*.py" = ["PT009"]
+# Spikes are assertion scripts that also exercise plain FTP.
+"spikes/**" = ["PT017", "S101", "S321"]

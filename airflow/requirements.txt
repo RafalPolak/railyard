@@ -1,0 +1,12 @@
+# Providers on top of the slim Airflow image. Versions come from Airflow's official
+# constraints file (see Dockerfile), so nothing is pinned twice.
+apache-airflow-providers-amazon
+apache-airflow-providers-apache-kafka
+apache-airflow-providers-common-messaging
+apache-airflow-providers-docker
+apache-airflow-providers-ftp
+apache-airflow-providers-http
+apache-airflow-providers-postgres
+apache-airflow-providers-sftp
+apache-airflow-providers-smtp
+psycopg2-binary

@@ -1,0 +1,52 @@
+// Every Java module: Java 21, JUnit + jqwik, formatting, and the 95 % coverage gate (ADR-0010).
+plugins {
+    `java-library`
+    jacoco
+    id("com.diffplug.spotless")
+}
+
+val libs = the<VersionCatalogsExtension>().named("libs")
+fun version(alias: String) = libs.findVersion(alias).get().requiredVersion
+fun library(alias: String) = libs.findLibrary(alias).get()
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+
+dependencies {
+    testImplementation(platform(library("junit-bom")))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testImplementation(library("assertj"))
+    testImplementation(library("jqwik"))
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+}
+
+tasks.test { useJUnitPlatform() }
+
+jacoco { toolVersion = version("jacoco") }
+
+tasks.jacocoTestReport {
+    dependsOn(tasks.test)
+    reports { xml.required = true }
+}
+
+tasks.jacocoTestCoverageVerification {
+    dependsOn(tasks.test)
+    violationRules {
+        rule {
+            for (kind in listOf("LINE", "BRANCH")) {
+                limit {
+                    counter = kind
+                    minimum = "0.95".toBigDecimal()
+                }
+            }
+        }
+    }
+}
+
+tasks.check { dependsOn(tasks.jacocoTestReport, tasks.jacocoTestCoverageVerification) }
+
+spotless { java { palantirJavaFormat(version("palantir")) } }

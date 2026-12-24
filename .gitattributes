@@ -1,0 +1,5 @@
+# Containers run these files on Linux: never let Windows check them out with CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.png binary

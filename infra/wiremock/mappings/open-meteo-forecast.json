@@ -1,0 +1,15 @@
+{
+  "name": "open-meteo forecast",
+  "request": { "method": "GET", "urlPath": "/v1/forecast" },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "latitude": 52.0,
+      "longitude": 19.0,
+      "timezone": "GMT",
+      "hourly_units": { "time": "iso8601", "temperature_2m": "°C" },
+      "hourly": { "time": ["2026-03-27T00:00"], "temperature_2m": [3.4] }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+# Spark, Iceberg and the JDBC driver are pinned as one tested set (ADR-0003).
+# The same versions are baked into docker/spark-base.Dockerfile.
+[versions]
+assertj = "3.27.7"
+jacoco = "0.8.16"
+jqwik = "1.10.2"
+junit = "6.1.3"
+palantir = "2.103.0"
+scala = "2.13.18"
+scalafmt = "3.11.5"
+scalatest = "3.2.20"
+scalatest-runner = "0.2.0"
+scoverage = "2.5.2"
+scoverage-plugin = "9.1"
+spotless = "8.9.0"
+
+[libraries]
+assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
+jqwik = { module = "net.jqwik:jqwik", version.ref = "jqwik" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+scala-library = { module = "org.scala-lang:scala-library", version.ref = "scala" }
+scalatest = { module = "org.scalatest:scalatest_2.13", version.ref = "scalatest" }
+scalatest-runner = { module = "co.helmethair:scalatest-junit-runner", version.ref = "scalatest-runner" }
+# Gradle plugins, as dependencies of build-logic
+plugin-scoverage = { module = "org.scoverage:gradle-scoverage", version.ref = "scoverage-plugin" }
+plugin-spotless = { module = "com.diffplug.spotless:spotless-plugin-gradle", version.ref = "spotless" }

@@ -1,0 +1,1378 @@
+# Railyard — Rail Freight Data Platform
+
+## Architecture & Delivery Plan
+
+| | |
+|---|---|
+| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phase 0 is implemented; what it changed is marked *(Phase 0)* |
+| **Date** | 2026-12-18 |
+| **Scope** | Batch and micro-batch data platform for rail freight data (timetables, wagon movements, train running, delays) |
+| **Stack** | Apache Airflow 3.4 · Java 21 · Scala 2.13 / Apache Spark 4.1 · Apache Iceberg · FTP/SFTP · Kafka · PostgreSQL · Docker Compose |
+| **Quality bar** | ≥ 95 % line **and** branch coverage per module (Python, Java, Scala), enforced in CI |
+
+---
+
+## Table of contents
+
+1. [Goals, non-goals, success criteria](#1-goals-non-goals-success-criteria)
+2. [The rail yard as the design metaphor](#2-the-rail-yard-as-the-design-metaphor)
+3. [Domain primer](#3-domain-primer)
+4. [Architecture](#4-architecture)
+5. [Sources, ingestion and the simulator](#5-sources-ingestion-and-the-simulator)
+6. [Storage and data model](#6-storage-and-data-model)
+7. [Processing layer (JVM)](#7-processing-layer-jvm)
+8. [Orchestration layer (Airflow)](#8-orchestration-layer-airflow)
+9. [DAG catalog (18 DAGs, simple to expert)](#9-dag-catalog-18-dags-simple-to-expert)
+10. [Cross-cutting concerns](#10-cross-cutting-concerns)
+11. [Testing strategy and the 95 % coverage gate](#11-testing-strategy-and-the-95--coverage-gate)
+12. [Docker Compose design](#12-docker-compose-design)
+13. [Repository layout](#13-repository-layout)
+14. [Developer workflow and CI/CD](#14-developer-workflow-and-cicd)
+15. [Delivery roadmap](#15-delivery-roadmap)
+16. [Risks and mitigations](#16-risks-and-mitigations)
+17. [Decisions needed (with recommended defaults)](#17-decisions-needed-with-recommended-defaults)
+18. [Appendix A: pattern catalog](#appendix-a-pattern-catalog)
+19. [Appendix B: glossary](#appendix-b-glossary)
+
+---
+
+## 1. Goals, non-goals, success criteria
+
+### Goals
+
+1. A complete, **locally runnable** rail freight data platform: one `just up` starts everything in Docker Compose.
+2. Ingest from **FTP** (primary) and from **SFTP, Kafka, a legacy relational database and HTTP APIs**.
+3. Process with **Java** (domain model, parsers, CLI tools, simulator) and **Scala on Spark** (transformations, marts, route planning).
+4. Orchestrate with **Airflow 3** through **18 DAGs** (the minimum asked was 10) that build up from basic to expert. Each DAG demonstrates specific Airflow features and data-engineering patterns.
+5. Be **reproducible and testable**. A deterministic, seeded simulator produces realistic feeds plus a *ground truth*, so end-to-end tests can check the business outputs as well as "did it run".
+6. Be **production-shaped**. Every local choice has a direct production counterpart: DockerOperator to KubernetesPodOperator, SeaweedFS to S3, JDBC catalog to REST catalog, Compose to Helm.
+
+### Non-goals (v1)
+
+- No safety-critical or real-time train control functionality.
+- No HA production deployment (Compose only, with notes on Kubernetes).
+- No machine-learning ETA model. ETA is algorithmic (Connection Scan Algorithm); ML is a stretch goal.
+- No custom UI beyond Airflow, Grafana and Marquez. A read API is a stretch goal.
+
+### Success criteria (measurable)
+
+| # | Criterion | How it is verified |
+|---|---|---|
+| S1 | `just up` reaches all-healthy in < 5 min. The core profile uses ≤ 8 GB RAM | CI e2e job, `docker stats` snapshot |
+| S2 | All 18 DAGs pass the integrity rules (§8.5) and parse in < 200 ms each | `tests/dags/test_integrity.py` |
+| S3 | ≥ 95 % line + branch coverage for **each** module | CI gates (§11.3) |
+| S4 | A 3-day golden scenario runs landing → gold, and the marts match simulator ground truth within tolerance | `e2e/` suite |
+| S5 | Every task is idempotent: re-running the same interval gives identical table state | Idempotency test per job (§10.1) |
+| S6 | Injected faults are handled correctly: quarantine, retry, skip or alert, as §10.4 specifies | Chaos scenario in nightly CI |
+
+---
+
+## 2. The rail yard as the design metaphor
+
+A classification (marshalling) yard receives mixed trains, inspects every wagon, pushes them over a **hump** and lets gravity sort them onto **classification tracks** by destination. It then assembles outbound trains in the **departure yard**. Damaged wagons are set aside on the **rip track**. That is almost exactly what this platform does with files and records. We use the metaphor as the **naming convention**, so the architecture can be read from the names alone.
+
+| Rail yard | Platform concept | Implementation |
+|---|---|---|
+| Receiving (arrival) tracks | Landing zone per source | `ry04_receiving__<source>` DAGs → `s3://railyard-landing/inbox/` |
+| Waybill | File manifest: provenance + checksum | `manifest.json` per file + `ops.file_registry` |
+| Car inspection | Contract / schema validation | `ingest-cli validate` |
+| Hump | Content-based router | `ry05_hump_router` (`@task.branch`) |
+| Classification tracks | Domain queues | Assets `landing.timetables`, `landing.wagon_events`, … |
+| Rip track (bad-order track) | Quarantine / dead-letter | `s3://railyard-landing/quarantine/` + `*_rejects` tables |
+| Retarders | Back-pressure / rate limiting | Airflow pools, `max_active_tis_per_dagrun` |
+| Interlocking | Prevent conflicting moves | `max_active_runs=1`, Iceberg optimistic concurrency |
+| Signals | Wait conditions | Deferrable sensors / triggers, asset watchers |
+| Yardmaster | Orchestrator | Airflow scheduler + dag-processor |
+| Consist (a train) | One batch / data interval | One DAG run |
+| Departure yard | Publish to consumers | Write-Audit-Publish fast-forward, mart export, outbound delivery |
+| Shunting | Reprocessing | `ry16_reprocessing_controller` |
+| Track maintenance | Compaction / retention | `ry17_lakehouse_maintenance` |
+
+**Naming rules.** DAG ids are `ryNN_<name>`. Task ids are verb phrases (`parse_to_bronze`). Assets are named `<zone>.<domain>[.<entity>]`; an asset names a domain dataset, which may span several tables, and its URI points at the primary table. Iceberg namespaces are `bronze`, `silver`, `gold`, `audit`. Postgres schemas are `ops`, `ref`, `mart`.
+
+---
+
+## 3. Domain primer
+
+### 3.1 Core entities and identifiers
+
+| Entity | Identifier | Notes |
+|---|---|---|
+| **Wagon** | UIC 12-digit wagon number, e.g. `21 81 2471 217-3` | The last digit is a Luhn-style self-check digit. Multiply the first 11 digits alternately by 2,1,2,1… from the left, add up the *digits* of the products, then check digit = `(10 − sum mod 10) mod 10`. Worked example: sum 37 → check digit 3. |
+| **Location** | Several code systems. TAF TSI: country + 5-digit primary location code. GB CIF: TIPLOC. ERA RINF: operational point ID | We hold a **crosswalk** (`ref.location_xref`) that maps every external code to one surrogate `location_id`. Unmapped codes are a data-quality finding. |
+| **Train** | Operational train number, **unique per day only** | Natural key = `(train_number, origin_departure_date)`, exposed as `train_uid`. Reusing a number on another day is a classic bug source. |
+| **Schedule / path** | `(train_uid, valid_from, stp_indicator)` | Ordered stops, days-run bitmap (`1111100`), validity window and STP overlay semantics (P/O/N/C). |
+| **Wagon event** | `(wagon_no, event_type, location_id, event_ts)` | Yard arrival, inspection, humped, classified (track), assembled (train), departed, released, delivered, bad-order. |
+| **Train running event** | `(train_uid, location_id, event_type, event_ts)` | Arrival / departure / pass with planned vs actual time. Delay = actual − planned. |
+| **Delay report** | `(train_uid, location_id, cause_seq, version)` | Minutes, cause code (scheme inspired by UIC leaflet 450-2, grouped by responsibility: infrastructure, operations, rolling stock, external, secondary/knock-on), responsible party (IM/RU). Can be **restated** for several days while attribution is disputed. |
+
+### 3.2 Feeds (standards-inspired, synthetic by default)
+
+Real freight movement data is proprietary, so every feed is produced by the **simulator** (§5.3). Formats are modelled on real standards, so the parsing problems are real too.
+
+| Feed | Format | Transport | Cadence | Producer (fictional) |
+|---|---|---|---|---|
+| Reference data (locations, crosswalk, wagon types, RUs, delay codes) | CSV (UTF-8) | FTP `/ref/` (registry account) | monthly + ad hoc | Network registry |
+| Timetables | **CIF-inspired** fixed-width 80-column records (`HD`, `BS`, `BX`, `LO`, `LI`, `LT`, `ZZ`) | SFTP (IM account) | weekly full + daily updates | Infrastructure manager |
+| Wagon movements (partner A) | **TAF TSI-inspired** XML (we define a subset XSD) | FTP partner A | hourly | Railway undertaking A |
+| Wagon movements (partner B) | CSV with different column names, **ISO-8859-2**, CRLF | FTP partner B | every 15 min | Railway undertaking B |
+| Delay reports + restatements | CSV | SFTP | daily (T+1), corrections up to T+7 | Infrastructure manager |
+| Train running events | JSON, schema-versioned | Kafka `train-running.v1` | continuous | Train describer gateway |
+| Wagon fleet master | Relational tables | Legacy TMS (Postgres) | changes continuously | Operator's legacy system |
+| Weather | JSON REST | Open-Meteo (live) or WireMock (offline) | hourly | Public API |
+| Operational points (optional) | SPARQL / JSON | ERA RINF knowledge graph (live) or snapshot fixture | monthly | Public registry |
+
+**Optional real-data adapters** (off by default, behind configuration): Open-Meteo weather, ERA RINF operational points, Network Rail open data (CIF/JSON schedule, free registration needed). Never commit credentials. Tests always use recorded snapshots.
+
+All simulated locations, companies and yards are **fictional**, e.g. "Northgate Yard" and "Eastfield Yard".
+
+### 3.3 Domain pitfalls the design and tests target
+
+| # | Pitfall | Handling |
+|---|---|---|
+| P1 | A train crosses midnight (dep 23:50, arr 00:20) | Day offset per stop in the parser; tests at stop level |
+| P2 | DST transitions (non-existent or ambiguous local times) | Store UTC; convert with the location's zone ID; the golden scenario spans 2026-03-29 (EU DST start) on purpose |
+| P3 | Half-minute timings (CIF `H` suffix) | Store seconds, never minutes |
+| P4 | STP overlays and cancellations | Resolve the effective schedule per date with precedence C > O/N > P |
+| P5 | Train numbers reused daily | Composite `train_uid` |
+| P6 | Duplicate wagon events from several reporters | Survivorship dedup: source priority + time tolerance |
+| P7 | Late and out-of-order events (hours to days) | Event-time processing, recompute of affected partitions, lateness policy (§10.2) |
+| P8 | Invalid UIC check digits (gate OCR errors) | **Record-level** quarantine; never fail the whole file over one wagon |
+| P9 | Delay restatements | Bitemporal, versioned facts |
+| P10 | Encoding, BOM, CRLF, truncated or partial FTP uploads | Declared encoding per source, completeness strategies (§5.1), contract validation |
+| P11 | Clock skew between reporters | Tolerance windows; keep event time and received time separately |
+| P12 | Incomplete location crosswalk | `UNRESOLVED_LOCATION` quarantine + data-stewardship report |
+
+---
+
+## 4. Architecture
+
+### 4.1 Architectural principles
+
+1. **Orchestrate, don't compute, in Airflow.** Airflow schedules work. Heavy compute runs in versioned JVM containers.
+2. **Raw data is immutable and everything can be replayed.** Landed bytes are never modified, so any table can be rebuilt from them.
+3. **Tasks are idempotent and deterministic**, keyed by data interval or as-of time. No wall-clock reads in business logic.
+4. **Contracts at every boundary**: file schemas, message schemas, job CLI contract, table schemas.
+5. **Quarantine at record level, fail loud at system level.** One bad wagon does not stop a train; a broken feed does.
+6. **Pass references, not data** (claim check). XCom carries URIs, ids and counts, never payloads.
+7. **Data-aware scheduling.** Assets link producers to consumers. No sensor chains or time-coupling.
+8. **Functional core, imperative shell.** Transformations are pure functions; I/O stays at the edges (hexagonal architecture).
+9. **Observable by default**: correlated logs, metrics, lineage and data-quality results for every run.
+10. **Parity.** The same images run in unit-integration tests, Compose, CI and production.
+
+### 4.2 System context
+
+```mermaid
+flowchart LR
+    subgraph SRC["Sources (simulated by default)"]
+        FTPA[("FTP - partner RU A")]
+        FTPB[("FTP - partner RU B")]
+        SFTP[("SFTP - infrastructure manager")]
+        KAF[["Kafka - train-running.v1"]]
+        TMS[("Legacy TMS - Postgres")]
+        API[/"HTTP APIs - weather, RINF"/]
+    end
+    SIM["railyard-sim (synthetic network)"] --> FTPA & FTPB & SFTP & KAF & TMS
+    subgraph PLAT["Railyard platform (docker compose)"]
+        AF["Airflow 3: api-server, scheduler, dag-processor, triggerer"]
+        PROXY["docker-socket-proxy"]
+        JOBS["JVM job containers: ingest-cli, spark-jobs, planner"]
+        S3[("SeaweedFS S3: landing, lake, outbound")]
+        WH[("Warehouse Postgres: ops, ref, mart, Iceberg catalog")]
+    end
+    SRC --> AF
+    AF --> PROXY --> JOBS
+    JOBS --> S3
+    JOBS --> WH
+    AF --> WH
+    WH --> GRAF["Grafana"]
+    AF --> MAIL["Mailpit (alerts)"]
+    AF -.-> LIN["Marquez (OpenLineage)"]
+    JOBS -.-> LIN
+    AF -->|"outbound reports"| SFTP
+```
+
+### 4.3 Data zones (medallion)
+
+```mermaid
+flowchart LR
+    R["remote file / message / row"] --> L["landing/inbox: raw, immutable, content-addressed"]
+    L --> C["landing/{domain}: classified"]
+    L --> Q["quarantine (rip track)"]
+    C --> B["bronze: parsed, typed, ingestion metadata"]
+    B --> Q
+    B --> S["silver: conformed, deduped, keyed, UTC, SCD2"]
+    S --> G["gold: business marts"]
+    G --> M["mart (Postgres): serving for dashboards"]
+```
+
+| Zone | Content | Write mode | Retention |
+|---|---|---|---|
+| landing | Exact bytes as received, plus manifest | Write-once, content-addressed key | 90 days (configurable) |
+| quarantine | Rejected files, with reason | Write-once | 30 days |
+| bronze | One row per source record, typed, plus `_source`, `_file_sha256`, `_record_offset`, `_ingested_at`, `_schema_version` | Append, deduplicated on `(_file_sha256, _record_offset)` | 1 year |
+| silver | Conformed entities and events on canonical keys | MERGE / dynamic partition overwrite | 3 years |
+| gold | Marts and KPIs | Write-Audit-Publish | 3 years |
+| mart (Postgres) | Serving copies of gold for Grafana | Atomic staging swap | rolling |
+
+### 4.4 Technology choices
+
+| Concern | Choice | Why | Alternatives considered |
+|---|---|---|---|
+| Orchestration | **Apache Airflow 3.x**, LocalExecutor by default, CeleryExecutor via profile | Assets and asset expressions, event-driven scheduling, DAG versioning, Task SDK isolation, deferrable operators | Dagster, Prefect |
+| Batch compute | **Apache Spark 4.x, Scala 2.13**, `local[*]` inside a container per task | Scala requirement; best Iceberg integration; same code scales to a cluster | Flink, plain Scala with fs2 |
+| Parsing, CLI, simulator | **Java 21 LTS**: picocli, StAX, Jackson | Streaming XML; records and sealed types for a precise domain model; fast-starting CLI | Scala everywhere |
+| Table format | **Apache Iceberg** with a JDBC catalog on Postgres | ACID, MERGE, **branches for Write-Audit-Publish**, time travel for reproducible runs, schema evolution | Delta Lake, Hudi, plain Parquet |
+| Object storage | **SeaweedFS** S3 gateway (Apache-2.0) | S3 API locally, lightweight; production swaps to real S3 | MinIO: avoided because its community edition's licensing and distribution changed in 2025. Garage, LocalStack |
+| Serving and metadata DB | **PostgreSQL** | Ops metadata, reference master data, marts for Grafana | DuckDB, ClickHouse |
+| Streaming | **Apache Kafka 4.x** (KRaft, official image) | Standard; native Spark connector | Redpanda |
+| FTP / SFTP | vsftpd (`delfer/alpine-ftp-server`, fixed passive port range) / atmoz-sftp | Light, several accounts from one setting *(Phase 0)* | pure-ftpd |
+| HTTP mocks | **WireMock** | Offline, reproducible external APIs | MockServer |
+| Lineage | **OpenLineage + Marquez** | Native Airflow provider and Spark listener | DataHub |
+| Metrics | StatsD exporter → Prometheus → Grafana | Airflow emits StatsD; Grafana also serves business dashboards | OpenTelemetry collector |
+| JVM build | **Gradle (Kotlin DSL)**, version catalog, convention plugins | One tool for Java + Scala; JaCoCo + scoverage gates | sbt, Maven |
+| Python tooling | **uv** with Airflow's constraints file, ruff (incl. `AIR` rules), mypy, pytest | The constraints file is the only set Airflow tests, so no lock file of our own *(Phase 0)*; ruff flags Airflow 3 anti-patterns | Poetry |
+| Task runner | **just** | Cross-platform (Windows host + Linux CI) | make, Taskfile |
+| CI | GitHub Actions | Widely used; Testcontainers works on hosted runners | GitLab CI |
+
+### 4.5 Version matrix (pinned in Phase 0)
+
+Versions are pinned where they are used: `compose.yaml`, `airflow/Dockerfile`, `jvm/docker/spark-base.Dockerfile` and `gradle/libs.versions.toml`. They are not in `.env`, which is git-ignored and holds only secrets and local settings.
+
+| Component | Pinned | Finding |
+|---|---|---|
+| Airflow | 3.4.1, Python 3.12 | Installs cleanly under the official constraints file |
+| Providers | standard, docker, ftp, sftp, http, postgres, common-sql, smtp, openlineage, apache-kafka, common-messaging, amazon | Kafka `AssetWatcher` works, but starts one run per message (Spike D). SFTP 7.0 verifies host keys by default; we publish a real `known_hosts` |
+| Java | 21 LTS | Works with Spark 4.1 (Spike A) |
+| Scala | 2.13.18 | Spark 4 is Scala 2.13 only |
+| Spark | **4.1.4** | 4.2 and 4.3 exist, but Iceberg has no runtime for them yet |
+| Iceberg | 1.12.0 | Branches, `fast_forward`, JDBC catalog and S3FileIO on SeaweedFS all verified (Spike A) |
+| PostgreSQL | 17.12 | — |
+| Kafka | 4.4.0 (KRaft) | — |
+| Gradle | 9.9.4 | scoverage plugin 9.1 works; both JVM gates were seen failing on uncovered code |
+
+The Spark 3.5 fallback was not needed.
+
+### 4.6 Architecture Decision Records (created in Phase 0, MADR format)
+
+| ADR | Decision |
+|---|---|
+| 0001 | Airflow 3, LocalExecutor by default, Celery optional |
+| 0002 | Compute runs in containers via DockerOperator + socket proxy (KubernetesPodOperator in production) |
+| 0003 | Medallion zones on Iceberg with JDBC catalog |
+| 0004 | SeaweedFS as the S3-compatible store |
+| 0005 | Java for domain, parsers, CLI and simulator; Scala for Spark jobs and planner |
+| 0006 | Gradle multi-project with convention plugins |
+| 0007 | Job contract: CLI arguments, result JSON, exit codes |
+| 0008 | Write-Audit-Publish with Iceberg branches |
+| 0009 | Synthetic-first data strategy with ground truth |
+| 0010 | Coverage policy: 95 % line + branch per module; exclusion rules |
+| 0011 | Time handling: UTC storage, `java.time`, DST rules |
+| 0012 | Asset-driven scheduling instead of sensors or `TriggerDagRunOperator` chains |
+
+---
+
+## 5. Sources, ingestion and the simulator
+
+### 5.1 The FTP/SFTP receiving protocol (the "arrival track contract")
+
+FTP has no transactions, so the receiving process must make it safe:
+
+1. **Discover.** List the remote directory with the configured patterns. Pre-filter on `(path, size, mtime)` against `ops.file_registry`.
+2. **Completeness check.** Never download a file that is still being written. One strategy per source (Strategy pattern):
+   - `marker`: process `X` only when `X.done` exists;
+   - `temp_rename`: the producer uploads `X.part` and renames it; process only final names;
+   - `size_stable`: size and mtime unchanged across two polls N seconds apart.
+3. **Transfer.** Stream download, compute SHA-256 on the fly, upload to `landing/inbox/source=<src>/dt=<received-date>/<sha256>__<name>`, and write the manifest (waybill). Download and upload happen **in the same task**, because Airflow workers share no local disk.
+4. **Register.** `INSERT … ON CONFLICT (sha256)` into `ops.file_registry`. A resent identical file is marked `DUPLICATE` and processed no further (idempotent receiver).
+5. **Post-process remote.** Move the file to `/archive/YYYY/MM/DD/` or leave it, per source. The registry is the source of truth either way.
+6. **Signal.** Emit asset event `landing.inbox` with `extra={"source": …, "file_ids": […]}`.
+
+Retries are safe: the landing key is content-addressed, so a retried upload writes the same bytes to the same key, and registration happens only after the upload succeeds.
+
+Operational details: passive FTP with a fixed passive port range published by Compose; optional FTPS; a **pool per remote server** sized to its connection limit.
+
+### 5.2 Other source patterns
+
+| Source | Pattern | Details |
+|---|---|---|
+| **Kafka** | Micro-batch with Spark Structured Streaming, `Trigger.AvailableNow` | Checkpoints in object storage give exactly-once delivery into Iceberg. JSON messages carry a schema-version header and are upcast v1 → v2. Poison messages go to `train-running.dlq`. |
+| **Legacy DB** | High-watermark incremental extract | Watermark `(updated_at, id)` with a 5-minute overlap window, then dedup, to cover in-flight transactions and clock skew. Weekly full key snapshot reconciles hard deletes. Upgrade path: Debezium CDC. |
+| **HTTP APIs** | Resilient pull | Timeouts, exponential backoff, a rate-limit pool, and the raw response stored in landing so it can be replayed. WireMock serves recorded responses in offline and CI mode. |
+| **Object storage drop** (optional) | Same receiving pipeline | Deferrable S3 key sensor → the same register/manifest flow. |
+
+### 5.3 The simulator (`railyard-sim`, Java)
+
+The simulator is the most important testing asset. It is a **seeded discrete-event simulation** of a small freight network.
+
+- **Network** (`sim/network.yaml`): about 15 locations, of which 3 are hump yards, 6 terminals and 2 border points; ~60 freight trains a day; ~1,500 wagons; 3 railway undertakings. All fictional.
+- **Yard process model:** arrival → inspection (log-normal duration) → hump queue (capacity N wagons/hour) → classification track by destination block → assembly onto a scheduled departure → departure. About 0.5 % of wagons go bad-order to the rip track for 1–3 days of repair.
+- **Delays:** primary delays sampled per cause group, multiplied up in bad weather (snow raises infrastructure faults). Knock-on delays propagate when wagons miss their outbound connection.
+- **Outputs:** every feed in §3.2, in every completeness mode, plus **ground truth** (true dwell times, true delay attribution, true wagon itineraries) written to `s3://railyard-truth/`. Pipelines never read it; only E2E tests do.
+- **Fault injection** (rates set per profile): invalid check digits, unknown locations, duplicate events, late events (log-normal lag), out-of-order events, truncated files, wrong encoding, empty files, orphan markers, resent identical files, schema v2 drift from day N, delay restatements, a partner outage window.
+- **Modes:**
+  - `generate --scenario dst_weekend --start 2026-03-27 --days 3 --seed 42`: batch, used for golden datasets and E2E;
+  - `run --realtime`: daemon that publishes to FTP, SFTP, Kafka and the DB on the wall clock, for demos;
+  - `serve-admin`: a small HTTP admin API used by `ry03_scenario_dispatcher`.
+- **Independence rule:** the simulator's writers do **not** reuse the parsers' code. Otherwise a shared bug would pass both sides. The simulator's output is validated against the XSD and JSON Schemas in `contracts/`.
+
+---
+
+## 6. Storage and data model
+
+### 6.1 Object storage layout
+
+```
+s3://railyard-landing/inbox/source=<src>/dt=<YYYY-MM-DD>/<sha256>__<original-name>
+s3://railyard-landing/manifests/<sha256>.json
+s3://railyard-landing/<domain>/dt=<YYYY-MM-DD>/...           (after classification)
+s3://railyard-landing/quarantine/reason=<code>/dt=<YYYY-MM-DD>/...
+s3://railyard-lake/warehouse/<namespace>/<table>/             (Iceberg managed)
+s3://railyard-lake/checkpoints/<stream>/
+s3://railyard-outbound/<partner>/<YYYY-MM-DD>/...
+s3://railyard-truth/<scenario>/...                            (simulator ground truth, tests only)
+```
+
+Buckets are split by access policy: receivers write only to landing, jobs write to the lake, and only the outbound DAG writes to outbound.
+
+### 6.2 Operational metadata (Postgres schema `ops`, Flyway-managed)
+
+| Table | Purpose |
+|---|---|
+| `file_registry` | One row per received file: `sha256` (unique), source, remote path, size, received_at, landing URI, classified domain, status (`RECEIVED` / `CLASSIFIED` / `PARSED` / `QUARANTINED` / `DUPLICATE`), schema version, dag_run |
+| `quarantine_file` | File-level rejects, with reason code and detail (record-level rejects live in Iceberg `*_rejects` tables) |
+| `watermarks` | Incremental-extract state: pipeline, key, value, updated_at. **Not** Airflow Variables |
+| `job_runs` | One row per JVM job execution: run id, job, rows in/out/rejected, exit code, result JSON, duration |
+| `dq_results` | Each data-quality check: dataset, check, severity, observed, expected, status |
+| `alert_state` | Alert dedup and cooldown |
+| `delivery_ledger` | Outbound deliveries, so delivery is idempotent |
+| `health_check` | Results of `ry01_signal_check` |
+| `reprocessing_log` | Audit trail of `ry16` requests |
+
+Reference master data lives in schema `ref` (locations, crosswalk, wagon types, RUs, delay codes). The tables are small, and Spark reads them over JDBC and broadcasts them.
+
+### 6.3 Iceberg tables
+
+**bronze** (append-only, partitioned by `days(_ingested_at)`): `timetable_records`, `wagon_events`, `delay_reports`, `train_running`, `wagon_master_changes`, `weather_raw`, each with a sibling `*_rejects` table (`reason_code`, `detail`, raw record).
+
+**silver**
+
+| Table | Grain / key | Notes |
+|---|---|---|
+| `schedule`, `schedule_stop` | `(train_uid, valid_from, stp)` / `+ seq` | CIF transaction types N/D/R applied |
+| `schedule_effective` | `(service_date, train_uid, seq)` | Rolling 14-day horizon, STP resolved, planned times in UTC |
+| `wagon_event` | `(wagon_no, event_type, location_id, event_ts)` | Canonical across partners, survivorship-deduped, `days(event_ts)` |
+| `train_running` | `(train_uid, location_id, event_type)` | planned_ts, actual_ts, delay_s |
+| `delay_report` | `(train_uid, location_id, cause_seq, version)` | Bitemporal; `is_latest` |
+| `dim_wagon` | `(wagon_no, valid_from)` | **SCD2**: `valid_to`, `is_current`, `hash_diff` |
+| `weather_hourly` | `(location_id, hour_utc)` | — |
+
+**gold**
+
+| Table | Grain | Key measures |
+|---|---|---|
+| `yard_dwell_daily` | yard × date | wagons in/out, dwell p50/p90 (h), peak hump rate (wagons/h), bad-order count |
+| `yard_track_occupancy_hourly` | yard × track × hour | occupancy, utilisation |
+| `train_otp_daily` | date × RU × route | trains, % on time ≤ 5 min / ≤ 15 min, mean and p90 delay, cancellations |
+| `delay_attribution_daily` | date × cause group × responsible party | primary and secondary minutes, weather-flagged minutes |
+| `wagon_trip` | wagon trip | origin, destination, yards visited, planned vs actual transit |
+| `wagon_eta_current` | wagon (as-of) | current location, next train, ETA, confidence, `at_risk` |
+| `wagon_utilisation_weekly` | wagon type × week | loaded / empty share, idle days |
+| `dq_scorecard_daily` | dataset × date | pass rate, freshness, quarantine rate |
+
+**Partitioning:** event tables by `days(event_ts)`, sorted by `(location_id, train_uid)` for pruning. Hourly writes produce small files; `ry17` compacts them.
+
+---
+
+## 7. Processing layer (JVM)
+
+### 7.1 Modules (Gradle multi-project)
+
+```mermaid
+flowchart BT
+    domain["domain (Java): value objects, sealed events, validation"]
+    contracts["contracts: XSD, JSON Schema, samples"]
+    parsers["parsers (Java): CIF, TAF XML (StAX), CSV"]
+    cli["ingest-cli (Java, picocli): classify, validate"]
+    sim["simulator (Java): discrete-event sim, admin API"]
+    sparkcommon["spark-common (Scala): job framework, IcebergIO, DQ, WAP"]
+    jobs["spark-jobs (Scala): bronze, silver, gold jobs"]
+    planner["planner (Scala, no Spark): Connection Scan Algorithm"]
+    db["db-migrations: Flyway SQL for ops, ref, mart"]
+    parsers --> domain
+    parsers --> contracts
+    cli --> parsers
+    sim --> domain
+    sim --> contracts
+    sparkcommon --> domain
+    jobs --> sparkcommon
+    jobs --> parsers
+    jobs --> planner
+    planner --> domain
+```
+
+| Module | Language | Responsibilities | Key design |
+|---|---|---|---|
+| `domain` | Java | `WagonNumber` (with check digit), `LocationCode`, `TrainUid`, `DelayCause`; `sealed interface WagonEvent` with record subtypes; `Validation<E, T>` that accumulates errors | No dependencies. Data errors are **values, not exceptions** |
+| `contracts` | resources | Versioned XSD subset, JSON Schemas, sample files | Shared by simulator, parsers and contract tests |
+| `parsers` | Java | `CifParser` (record-type state machine `BS → LO → LI* → LT`), `TafXmlParser` (StAX streaming, constant memory), `CsvParser` (encoding declared per source, never guessed) | Return a stream of `ParseResult = Ok(record) \| Reject(offset, reason)` |
+| `ingest-cli` | Java | `classify` (sniffers in a chain of responsibility), `validate` (structural + schema) | A plain JVM CLI that starts in seconds, so the hump does not pay Spark start-up cost |
+| `simulator` | Java | §5.3 | Virtual threads for real-time publishing; seeded `RandomGenerator` |
+| `spark-common` | Scala | `SparkJob` template, `JobContext` (run id, interval, as-of, injected `Clock`), `IcebergIO` (read, merge, overwrite, branch, fast-forward), DQ DSL, structured logging | Template Method: `parseArgs → session → run(ctx) → result → exit code` |
+| `spark-jobs` | Scala | One object per job (table below) | Each job = **pure** `transform(inputs): outputs` on DataFrames + a thin `run` for I/O |
+| `planner` | Scala | CSA earliest-arrival over a time-dependent connection list, with minimum connection time per yard | Pure; property- and oracle-tested; used inside Spark `mapPartitions` |
+| `db-migrations` | SQL | Flyway migrations, run by a one-shot `db-migrate` container | Versioned schema |
+
+**Java/Scala interop:** Scala Spark jobs call the Java parsers inside `mapPartitions` over `binaryFile` input, and use `WagonNumber` validation from `domain`. One implementation of the domain rules serves the CLI, the simulator's contract tests and Spark.
+
+### 7.2 Spark jobs
+
+| Job | Input → output | Used by |
+|---|---|---|
+| `bronze-load --domain <d>` | landing/{d} → bronze.{d} + rejects | ry06, ry07, ry08 |
+| `timetable-silver` | bronze.timetable_records → silver.schedule(_stop) | ry06 |
+| `schedule-effective` | silver.schedule → silver.schedule_effective | ry06 |
+| `wagon-events-silver` | bronze.wagon_events → silver.wagon_event | ry07 |
+| `delay-reports-silver` | bronze.delay_reports → silver.delay_report | ry08 |
+| `weather-silver` | landing/weather → silver.weather_hourly | ry09 |
+| `fleet-extract`, `fleet-scd2` | TMS (JDBC) → bronze → silver.dim_wagon | ry10 |
+| `train-running-stream` | Kafka → bronze.train_running (AvailableNow) | ry11 |
+| `train-running-silver` | bronze + schedule_effective → silver.train_running | ry11 |
+| `yard-dwell-gold` | silver.wagon_event → gold.yard_* | ry12 |
+| `otp-gold`, `delay-attribution-gold` | silver.* → gold.train_otp_daily, gold.delay_attribution_daily | ry13 |
+| `wagon-eta-gold` | silver.* (as-of) + planner → gold.wagon_eta_current | ry14 |
+| `dq-audit --dataset <t> --branch <b>` | runs DQ rules against a branch | WAP DAGs |
+| `publish --tables … --branch <b>` | fast-forward main, drop branch | WAP DAGs |
+| `mart-export --table <t>` | gold → Postgres mart (staging + swap) | ry12, ry13, ry14, ry15 |
+| `reprocess`, `rollback` | per-day rebuild, snapshot rollback | ry16 |
+| `maintenance --action …` | compaction, expiry, orphan removal | ry17 |
+| `outbound-extract --partner <p>` | gold → outbound files | ry18 |
+
+### 7.3 The job contract (ADR-0007)
+
+Every JVM job, CLI or Spark, follows one contract. That keeps Airflow generic and makes the jobs runnable and testable on their own.
+
+**Invocation**
+
+```text
+<image>:<git-sha> <job-name>
+  --run-id        <dag_id>/<run_id>/<task_id>/<try_number>
+  --interval-start 2026-03-28T00:00:00Z  --interval-end 2026-03-29T00:00:00Z
+  --as-of          2026-03-29T06:00:00Z          (optional, for time-travel reads)
+  --params         '{"affected_dates":["2026-03-27","2026-03-28"]}'
+```
+
+Credentials arrive as environment variables. The custom operator injects them from Airflow connections at runtime. They are never baked into images and never logged.
+
+**Result:** the last stdout line is one JSON object. DockerOperator pushes it to XCom, and the operator also persists it to `ops.job_runs`.
+
+```json
+{"status":"OK","job":"yard-dwell-gold","rows_in":182344,"rows_out":4211,"rows_rejected":0,
+ "outputs":[{"table":"gold.yard_dwell_daily","branch":"audit_7f3c","snapshot_id":81234}],
+ "dq":{"blocking_failures":0,"warnings":1},"affected_dates":["2026-03-28"],"duration_ms":41234}
+```
+
+**Exit codes**, which `RailyardJobOperator` turns into Airflow semantics:
+
+| Code | Meaning | Airflow behaviour |
+|---|---|---|
+| 0 | OK | success |
+| 10 | No new data | `AirflowSkipException` → task skipped, downstream follows trigger rules |
+| 20 | Blocking DQ failure | `AirflowFailException` → **no retry**, alert, audit branch kept for forensics |
+| 30 | Input contract violation | `AirflowFailException` → no retry, file quarantined, partner notified |
+| 1 / other | Unexpected or transient | `AirflowException` → retried with exponential backoff |
+
+### 7.4 Data-quality framework (in `spark-common`)
+
+- Checks are a Scala ADT: `NotNull`, `Unique(keys)`, `InRange`, `Matches(regex)`, `ReferentialIntegrity(dim)`, `Freshness(maxLag)`, `RowCountAnomaly(lookback, threshold)`, `Conservation(lhs, rhs, tolerance)`, `CustomSql`.
+- Thresholds and severities (`BLOCKING`, `WARN`, `INFO`) live in `config/dq/<dataset>.yaml`, so they can be tuned without a code change.
+- Results go to `audit.dq_results` (Iceberg) and `ops.dq_results` (Postgres) and are summarised in the job result JSON.
+- **Domain invariants** are the most valuable checks:
+  - flow conservation per yard and day: `wagons_in = wagons_out + Δ stock`;
+  - delay allocation: `Σ attributed minutes = Σ delay minutes` per train, ± 1 min;
+  - SCD2: exactly one current row per wagon, no overlapping validity;
+  - schedule: at most one effective schedule per train and service date.
+
+### 7.5 Write-Audit-Publish (ADR-0008)
+
+Gold tables and the critical silver tables are published through Iceberg branches:
+
+1. Write to branch `audit_<sanitized run_id>` (Spark conf `spark.wap.branch`). A retry drops and recreates the same branch, so retries are idempotent.
+2. Run DQ against the branch.
+3. If there are no BLOCKING failures, `CALL system.fast_forward('<table>', 'main', '<branch>')` and drop the branch. Otherwise exit with 20 and keep the branch, with a time-to-live, for investigation.
+
+Consumers only ever see audited data. For multi-table publishes (ry13), all audits must pass before any fast-forward.
+
+---
+
+## 8. Orchestration layer (Airflow)
+
+### 8.1 Airflow 3 conventions
+
+- Import authoring APIs from **`airflow.sdk`** (`dag`, `task`, `Asset`, `AssetWatcher`, `Param`, `TaskGroup`). Ruff's `AIR` rules enforce this.
+- Task code **never touches the metadata DB**: the Task SDK and Execution API forbid it in Airflow 3. Anything that needs Airflow state uses the public REST API (v2).
+- Cron strings in Airflow 3 default to trigger semantics, with no data interval. DAGs that process **intervals** (`ry09`) declare `CronDataIntervalTimetable` explicitly. DAGs that are watermark- or as-of-driven use trigger timetables.
+- SLAs no longer exist in Airflow 3. Time objectives use **Deadline Alerts** (Airflow ≥ 3.1) for pipelines and `ry15` freshness SLOs for data.
+- DAG bundles: a local bundle (mounted folder) in Compose; a Git bundle in production for DAG versioning.
+
+### 8.2 "Thin DAGs, thick library"
+
+DAG files only wire tasks together. All logic lives in an installable, independently tested package, `railyard_airflow` (src layout, built into the Airflow image):
+
+```
+airflow/src/railyard_airflow/
+├── assets.py            # single source of truth for every Asset (name + URI)
+├── settings.py          # typed config (pydantic) from dags/config/*.yaml, cached at parse time
+├── hooks/               # ObjectStoreHook, RegistryHook (ops.*), RemoteTransferHook (FTP/SFTP + completeness + streaming sha256)
+├── operators/           # RailyardJobOperator (DockerOperator subclass implementing the job contract)
+├── triggers/            # StableRemoteFileTrigger (async, deferrable)
+├── task_groups/         # ingest_pipeline(domain), wap_publish(tables)
+├── factory/             # receiving_dag_factory(source_cfg)
+├── timetables/          # FreightWorkingDayTimetable (+ plugin registration)
+├── notifiers/           # alert formatting on top of the SMTP notifier
+├── lineage/             # OpenLineage facets for RailyardJobOperator
+└── logic/               # pure functions: interval maths, classification routing, SLO evaluation, ...
+```
+
+**`RailyardJobOperator`** wraps DockerOperator with project defaults:
+
+- `docker_url` points at the socket proxy; `network_mode` is the fixed Compose network (`railyard_platform`);
+- `mount_tmp_dir=False` (avoids host-path mounts, which break when Airflow runs in a container);
+- `auto_remove="success"`; memory and CPU limits per job class;
+- standard arguments from the data interval; credentials injected from connections and masked;
+- `do_xcom_push=True` for the result line; exit-code mapping as in §7.3;
+- writes to `ops.job_runs`; OpenLineage facets from the declared inputs and outputs.
+
+### 8.3 Connections, pools, configuration
+
+| Connection id | Type | Local target |
+|---|---|---|
+| `ftp_partner_a`, `ftp_partner_b`, `ftp_registry` | ftp | `ftp` container (one account each) |
+| `sftp_infra_manager` | sftp | `sftp` container |
+| `object_store` | aws (with `endpoint_url` extra) | `seaweedfs:8333` |
+| `warehouse` | postgres | `warehouse-postgres` |
+| `legacy_tms` | postgres | `legacy-tms-postgres` |
+| `kafka_default` | kafka | `kafka:9092` |
+| `weather_api`, `rinf_api` | http | WireMock (offline) or the live API |
+| `sim_admin` | http | `simulator:8080` |
+| `smtp_default` | smtp | `mailpit:1025` |
+
+Locally, connections come from `AIRFLOW_CONN_*` variables in a git-ignored `.env`, generated from `.env.example` by `just init`. In production a secrets backend replaces them, with no code change.
+
+| Pool | Slots | Protects |
+|---|---|---|
+| `ftp_partner_a`, `ftp_partner_b` | 2 each | FTP server connection limits |
+| `sftp_infra_manager` | 1 | SFTP server |
+| `weather_api` | 2 | API rate limit |
+| `legacy_db` | 1 | Source OLTP system |
+| `spark_jobs` | host cores ÷ 2 | Laptop RAM/CPU: concurrent Spark containers |
+| `reprocessing` | 2 | Reprocessing blast radius |
+
+Pools are imported from `pools.json` by `airflow-init`.
+
+### 8.4 Scheduling vocabulary used across the catalog
+
+| Mechanism | Used in |
+|---|---|
+| Cron, trigger semantics | ry01, ry02, ry10, ry11, ry14, ry15, ry17 |
+| Cron **with data intervals** + catchup/backfill | ry09 |
+| Manual with validated Params form | ry03, ry16 |
+| Asset-triggered (single asset) | ry05, ry06, ry07, ry08 |
+| Asset **AND** expression | ry13 (`train_running & delay_reports`) |
+| `AssetOrTimeSchedule` (new data or at least daily) | ry12 |
+| Event-driven (`AssetWatcher` + Kafka trigger) | none: rejected for ry11 after Spike D (ADR-0012) |
+| **Custom Timetable** plugin | ry18 (freight working days) |
+
+### 8.5 DAG integrity rules (enforced by tests)
+
+Every DAG:
+
+- imports with no errors and does its own parsing work in < 200 ms (provider imports not counted);
+- has `owner`, a `tier:N` tag and a `domain:*` tag, and a `doc_md` loaded from `docs/dags/<dag_id>.md`;
+- has a static `start_date`, an explicit `catchup` (true only for allow-listed interval DAGs) and `max_active_runs` set;
+- sets `retries ≥ 1` and `execution_timeout` on every task (ops checks are allow-listed);
+- has a `dag_id` equal to its file name stem;
+- contains no `datetime.now()` / `time.time()` and no top-level `Variable.get` or connection access (AST check);
+- references only assets that exist in `assets.py` and pools that exist in `pools.json`.
+
+Across all DAGs, the asset graph must be acyclic, and every consumed asset must have a producer.
+
+---
+
+## 9. DAG catalog (18 DAGs, simple to expert)
+
+`ry04` is a **factory** that generates one DAG per configured source (3 by default), so the Airflow UI shows 20 DAGs.
+
+### 9.1 Summary
+
+| # | DAG id | Tier | Schedule / trigger | Main Airflow features | Main patterns |
+|---|---|---|---|---|---|
+| 01 | `ry01_signal_check` | 1 Basic | `*/15` cron | TaskFlow, fan-out/fan-in, trigger rules, short-circuit, notifier | Health aggregation, fail-soft |
+| 02 | `ry02_reference_data` | 1 Basic | `@daily` | Hooks, templated SQL, first **Asset producer**, static fan-out | Idempotent upsert, change detection |
+| 03 | `ry03_scenario_dispatcher` | 1 Basic | manual | **Params UI form**, HttpOperator, HttpSensor (reschedule) | Test-harness-as-DAG |
+| 04 | `ry04_receiving__{source}` | 2 Intermediate | per-source cron | **DAG factory**, **dynamic task mapping**, **custom deferrable trigger**, pools, asset `extra` | Idempotent receiver, content-addressed storage, claim check |
+| 05 | `ry05_hump_router` | 2 Intermediate | asset `landing.inbox` | **Branching**, trigger rules, first **RailyardJobOperator**, conditional asset emission | Content-based router, dead-letter channel |
+| 06 | `ry06_timetable_ingest` | 2 Intermediate | asset `landing.timetables` | Reusable **TaskGroup template**, multiple outlets | State-machine parser, STP overlay resolution |
+| 07 | `ry07_wagon_events_ingest` | 2 Intermediate | asset `landing.wagon_events` | XCom → outlet extras, Spark pool | Canonical model, survivorship, record quarantine |
+| 08 | `ry08_delay_reports` | 2 Intermediate | asset `landing.delay_reports` | Template reuse, exponential backoff | Bitemporal facts, restatements |
+| 09 | `ry09_weather_enrichment` | 2 Intermediate | hourly **interval** timetable | **Backfill/catchup**, runtime mapping, `map_index_template`, rate-limit pool | API resilience, partial-failure tolerance |
+| 10 | `ry10_wagon_fleet_scd2` | 3 Advanced | `@hourly` | Weekday branch on `logical_date`, external state | High-watermark, **SCD2**, effectively-once |
+| 11 | `ry11_train_running_stream` | 3 Advanced | `*/10` cron | Streaming inside batch, `dagrun_timeout`, skip on no data | Micro-batch, checkpointed exactly-once, DLQ, upcasting |
+| 12 | `ry12_yard_dwell_mart` | 3 Advanced | `AssetOrTimeSchedule` | Asset-or-time, explicit WAP tasks | **WAP**, sessionization, conservation DQ |
+| 13 | `ry13_delay_attribution_otp` | 3 Advanced | asset **AND** expression | Nested TaskGroups, multi-table publish gate, OpenLineage | Allocation invariant, graph propagation |
+| 14 | `ry14_wagon_eta_planner` | 4 Expert | `*/30` cron | Time-travel reproducibility, short-circuit digest | **Connection Scan Algorithm**, as-of snapshot isolation |
+| 15 | `ry15_dq_sentinel` | 4 Expert | `@hourly` | **Deadline Alerts**, REST API v2, alert routing | Data SLOs, robust anomaly detection |
+| 16 | `ry16_reprocessing_controller` | 4 Expert | manual + Params | Manual asset events with extras, mapped reprocessing, dry run | Replay from raw, compensating rollback |
+| 17 | `ry17_lakehouse_maintenance` | 4 Expert | daily 03:30 UTC | Mapping over the catalog, CLI tasks | Retention as config, compaction |
+| 18 | `ry18_partner_outbound` | 4 Expert | **custom Timetable** | Timetable plugin, completeness sensor, mapping per partner | Delivery ledger, atomic remote publish |
+
+### 9.2 Asset graph
+
+Solid arrows are scheduling dependencies (asset events). Dotted arrows are reads that do not trigger runs.
+
+```mermaid
+flowchart LR
+    classDef dag fill:#e8f0fe,stroke:#4a6fa5,color:#000
+    classDef asset fill:#fff4e5,stroke:#c77700,color:#000
+    ry02["ry02 reference_data"]:::dag --> aref(["ref.*"]):::asset
+    ry04["ry04 receiving x3"]:::dag --> ainbox(["landing.inbox"]):::asset
+    ainbox --> ry05["ry05 hump_router"]:::dag
+    ry05 --> alt(["landing.timetables"]):::asset
+    ry05 --> alw(["landing.wagon_events"]):::asset
+    ry05 --> ald(["landing.delay_reports"]):::asset
+    alt --> ry06["ry06 timetable_ingest"]:::dag --> ssch(["silver.schedule_effective"]):::asset
+    alw --> ry07["ry07 wagon_events_ingest"]:::dag --> swe(["silver.wagon_events"]):::asset
+    ald --> ry08["ry08 delay_reports"]:::dag --> sdr(["silver.delay_reports"]):::asset
+    ry09["ry09 weather (hourly)"]:::dag --> swx(["silver.weather_hourly"]):::asset
+    ry10["ry10 fleet_scd2 (hourly)"]:::dag --> sdw(["silver.dim_wagon"]):::asset
+    ry11["ry11 train_running (10 min)"]:::dag --> str(["silver.train_running"]):::asset
+    swe --> ry12["ry12 yard_dwell_mart"]:::dag --> gyd(["gold.yard_dwell"]):::asset
+    str --> ry13["ry13 delay_attribution_otp"]:::dag
+    sdr --> ry13
+    ry13 --> gda(["gold.train_otp + gold.delay_attribution"]):::asset
+    ry14["ry14 wagon_eta (30 min)"]:::dag --> geta(["gold.wagon_eta"]):::asset
+    ssch -.-> ry11
+    swx -.-> ry13
+    ssch -.-> ry14
+    str -.-> ry14
+    swe -.-> ry14
+    sdw -.-> ry14
+    aref -.-> ry07
+    gyd -.-> ry18["ry18 partner_outbound"]:::dag
+    gda -.-> ry18
+    geta -.-> ry18
+```
+
+### 9.3 DAG details
+
+Every DAG follows a common Definition of Done: `doc_md`, unit tests for every task callable, a structure snapshot test, runbook entry, ≥ 95 % coverage, and a Grafana panel where it produces gold data.
+
+---
+
+#### ry01 — `ry01_signal_check` · Tier 1
+
+**Purpose.** Checks that every arrival track is open: FTP ×2, SFTP, object store, warehouse, legacy TMS, Kafka and the weather API.
+**Schedule.** `*/15 * * * *`, `catchup=False`, `max_active_runs=1`.
+
+```
+[check_ftp_a, check_ftp_b, check_sftp, check_object_store, check_warehouse, check_tms, check_kafka, check_weather]
+      └──► summarize (trigger_rule=all_done) ─┬─► record_health
+                                              └─► alert_if_degraded (short_circuit) ──► send_alert
+```
+
+*(Phase 0)* The alert does not wait for `record_health`. In a chain, a dead warehouse would silence the alert about itself.
+**Shows.** TaskFlow `@task`; hooks' `test_connection()`; `all_done` aggregation; `@task.short_circuit`; SMTP notifier → Mailpit. A check is skipped (`AirflowSkipException`) when its optional Compose profile is not running.
+**Tests.** Each check runs against a mocked hook (ok / error / timeout); `summarize` is table-driven; DAG structure snapshot.
+
+---
+
+#### ry02 — `ry02_reference_data` · Tier 1
+
+**Purpose.** Loads reference master data (locations + code crosswalk, wagon types, railway undertakings, delay cause codes) from FTP `/ref/` into schema `ref`.
+**Schedule.** `@daily` and manual.
+
+```
+fetch_ref_manifest ──► detect_changes (sha256 vs registry) ──► short_circuit(no change)
+   ──► load_<table> × 5 (static fan-out from config: COPY → staging → INSERT … ON CONFLICT, one tx per table)
+   ──► validate_ref_integrity (SQL: every xref maps to a location; codes unique)
+   ──► outlets: ref.locations, ref.location_xref, ref.wagon_types, ref.railway_undertakings, ref.delay_codes
+```
+
+**Shows.** The first Asset producer; `SQLExecuteQueryOperator` with templated `.sql` files (`template_searchpath`); static fan-out at parse time, set against dynamic mapping in ry04.
+**Patterns.** Idempotent upsert, checksum change detection.
+**Tests.** pydantic row validation; change detection; rendered-SQL snapshots; Testcontainers Postgres check that upserting twice leaves the same state.
+
+---
+
+#### ry03 — `ry03_scenario_dispatcher` · Tier 1
+
+**Purpose.** Drives the simulator for demos and E2E ("dispatch a scenario onto the network").
+**Schedule.** `None` (manual).
+**Params** (JSON-schema validated UI form): `scenario` ∈ {`normal_week`, `storm`, `partner_outage`, `schema_drift`, `dst_weekend`}, `start_date`, `days` (1–14), `seed`, `fault_profile`, `targets` (multi-select: ftp_a, ftp_b, sftp, kafka, tms).
+
+```
+validate_params ──► post_scenario (HttpOperator → sim admin API) ──► wait_until_done (HttpSensor, reschedule) ──► report
+```
+
+**Shows.** Params UI, `HttpOperator` with `response_check`, sensor in reschedule mode, `render_template_as_native_obj`.
+**Tests.** Valid and invalid params against the schema; `response_check` functions; `schedule is None`.
+
+---
+
+#### ry04 — `ry04_receiving__{source}` (factory) · Tier 2
+
+**Purpose.** Moves files from remote servers into landing reliably (§5.1).
+**Config** (`dags/config/sources.yaml`, validated by pydantic):
+
+```yaml
+sources:
+  ftp_partner_a:
+    protocol: ftp
+    conn_id: ftp_partner_a
+    remote_dir: /outbox
+    patterns: ["*.xml"]
+    completeness: { strategy: marker, marker_suffix: ".done" }
+    schedule: "*/10 * * * *"
+    pool: ftp_partner_a
+    post_action: archive          # archive | delete | none
+  ftp_partner_b:
+    protocol: ftp
+    conn_id: ftp_partner_b
+    remote_dir: /export
+    patterns: ["*.csv"]
+    completeness: { strategy: size_stable, interval_s: 30 }
+    encoding: ISO-8859-2
+    schedule: "*/15 * * * *"
+    pool: ftp_partner_b
+    post_action: none
+  sftp_infra_manager:
+    protocol: sftp
+    conn_id: sftp_infra_manager
+    remote_dir: /outbox
+    patterns: ["*.cif", "*.csv"]        # timetables + delay reports
+    completeness: { strategy: temp_rename, temp_suffix: ".part" }
+    schedule: "0 * * * *"
+    pool: sftp_infra_manager
+    post_action: archive
+```
+
+```
+wait_for_files (deferrable: StableRemoteFileTrigger; soft_fail → run skipped when empty)
+  ──► list_new_files (registry filter)
+  ──► transfer.expand(file)   [pool, map_index_template = file name; stream → sha256 → landing + manifest]
+  ──► register_files          [ON CONFLICT(sha256) → DUPLICATE]
+  ──► archive_remote.expand(file)
+  ──► outlet landing.inbox (extra: source, file_ids)
+```
+
+**Shows.** DAG factory from YAML; dynamic task mapping; a **custom async trigger** running in the triggerer; pools; `max_active_tis_per_dagrun`; asset events with `extra`.
+**Failure handling.** A disconnect mid-transfer is retried and rewrites the same key. A partial upload is never registered. A resent file becomes `DUPLICATE`.
+**Tests.** The factory builds N DAGs with the right ids; invalid YAML fails at import with a clear message; trigger tests with pytest-asyncio against an in-process **pyftpdlib** server; one test per completeness strategy, including the race of a file growing between polls.
+
+---
+
+#### ry05 — `ry05_hump_router` · Tier 2
+
+**Purpose.** The hump: classifies every received file and routes it to its domain track, or to the rip track.
+**Schedule.** `[landing.inbox]`.
+
+```
+collect_pending (registry status=RECEIVED; asset events are only a wake-up signal)
+  ──► classify (RailyardJobOperator → ingest-cli classify → per-file {domain, message_type, schema_version})
+  ──► route (@task.branch, may pick several) ─┬─► promote_timetables    ──► outlet landing.timetables
+                                              ├─► promote_wagon_events  ──► outlet landing.wagon_events
+                                              ├─► promote_delay_reports ──► outlet landing.delay_reports
+                                              └─► rip_track (quarantine + notify partner contact)
+  ──► finalize (trigger_rule=none_failed_min_one_success)
+```
+
+**Classifier** (Java, chain of responsibility): CIF if the first record is `HD`; TAF XML by root element, namespace and message type; partner-B CSV by header signature; otherwise `UNKNOWN` (empty, binary, unrecognised).
+**Shows.** Multi-branch `@task.branch`; trigger rules; the job contract via DockerOperator for the first time; skipped branches emit no asset events, so downstream DAGs run only for domains that received files.
+**Key pattern: events wake you up, state tells you what to do.** Several asset events can be merged into one run, and events can be missed after an outage. The DAG therefore always reads pending work from the registry instead of trusting event payloads.
+
+---
+
+#### ry06 — `ry06_timetable_ingest` · Tier 2
+
+**Schedule.** `[landing.timetables]`.
+
+```
+ingest_pipeline("timetable"):
+  validate (ingest-cli) ──► parse_to_bronze (Spark + Java CifParser) ──► silver_schedule (MERGE; N/D/R; full vs update)
+  ──► resolve_effective (14-day horizon; STP precedence; local → UTC; midnight; DST) ──► dq_effective
+outlets: silver.schedule, silver.schedule_effective
+```
+
+**Shows.** The `ingest_pipeline` TaskGroup template (Template Method), the Java parser running inside Scala Spark, multiple outlets.
+**Tests.** CIF fixtures for P1–P4; property test: at most one effective schedule per `train_uid` and date; DST spring-forward and fall-back dates.
+
+---
+
+#### ry07 — `ry07_wagon_events_ingest` · Tier 2
+
+**Schedule.** `[landing.wagon_events]`.
+
+```
+ingest_pipeline("wagon_events"):
+  validate ──► parse_to_bronze (TAF XML via StAX; partner-B CSV in ISO-8859-2)
+  ──► conform (canonical WagonEvent; UIC check digit; location crosswalk; record rejects)
+  ──► silver_merge (survivorship dedup: source priority + ±2 min tolerance; computes affected_dates)
+  ──► dq
+outlet: silver.wagon_events (extra: affected_dates)
+```
+
+**Patterns.** Normalizer / canonical data model (two partner formats, one event model); record-level quarantine; recompute of affected partitions for late data.
+**Tests.** Survivorship tables; late event lands in the right partition; reject-rate threshold triggers a WARN.
+
+---
+
+#### ry08 — `ry08_delay_reports` · Tier 2
+
+**Source.** SFTP, daily CSV (T+1) plus restatement files `*_R<n>.csv` up to T+7.
+**Schedule.** `[landing.delay_reports]`.
+
+```
+ingest_pipeline("delay_reports"):
+  validate ──► parse_to_bronze ──► silver_versioned (bitemporal: event time + recorded time; version; is_latest) ──► dq
+outlet: silver.delay_reports (extra: affected_dates)
+```
+
+**Shows.** The third use of the same template, which proves the abstraction; `retry_exponential_backoff`.
+**Patterns.** Bitemporal facts; corrections flow downstream through `affected_dates`, so ry13 recomputes only the touched days.
+
+---
+
+#### ry09 — `ry09_weather_enrichment` · Tier 2
+
+**Schedule.** `CronDataIntervalTimetable("5 * * * *")`, `catchup=True` from a recent **static** `start_date` (a dynamic start date is an anti-pattern; older ranges go through the backfill API, limited by the provider's history), `max_active_runs=3`.
+
+```
+locations_to_fetch (ref.locations: yards + timing points with lat/lon)
+  ──► fetch_weather.expand(location)   [HttpHook; pool weather_api; 5 retries, exponential backoff;
+                                        map_index_template = location name; raw JSON → landing/weather]
+  ──► check_partial_success (trigger_rule=all_done; fail if < 90 % of locations succeeded)
+  ──► load_silver (weather-silver; overwrite the interval hour)
+outlet: silver.weather_hourly
+```
+
+**Shows.** Interval semantics and backfill (`{{ data_interval_start }}`), runtime-sized mapping, rate limiting with a pool, partial-failure tolerance. Live vs offline is a connection change only (WireMock vs Open-Meteo).
+
+---
+
+#### ry10 — `ry10_wagon_fleet_scd2` · Tier 3
+
+**Source.** Legacy TMS Postgres (`tms.wagon`, `tms.wagon_keeper`, `tms.maintenance_status`).
+**Schedule.** `@hourly`, trigger semantics. Watermark-driven, so missed runs heal themselves.
+
+```
+read_watermark ──► extract_increment (Spark JDBC, partitioned; (updated_at, id) > wm − 5 min) ──► bronze_append
+  ──► scd2_merge (hash_diff; several changes to one key in one batch applied in order; MERGE INTO silver.dim_wagon)
+  ──► dq_scd2 (one current row per wagon; no overlap; no gaps)
+  ──► commit_watermark (only after DQ passes)
+  ──► is_reconciliation_day (@task.branch on logical_date weekday) ─► reconcile_deletes | skip
+```
+
+**Patterns.** High-watermark with overlap; SCD2; at-least-once extraction + idempotent MERGE = effectively-once; commit after success; periodic reconciliation for hard deletes.
+**Tests.** SCD2 matrix: new key, no-op change, attribute change, two changes in one batch, late older change, delete. Watermark tie on equal timestamps.
+
+---
+
+#### ry11 — `ry11_train_running_stream` · Tier 3
+
+**Source.** Kafka `train-running.v1` (key = `train_uid`, schema-version header), DLQ `train-running.dlq`.
+**Schedule.** `*/10 * * * *` micro-batches. *(Phase 0)* Not event-driven: an `AssetWatcher` starts one DAG run per message, about 12 a minute in Spike D, which cannot keep up with this topic (ADR-0012).
+
+```
+stream_to_bronze (Structured Streaming, Trigger.AvailableNow, checkpoint in S3; poison → DLQ; exit 10 if no new offsets)
+  ──► silver_running (event-time dedup; join schedule_effective → planned vs actual, delay_s; upcast v1 → v2)
+  ──► detect_running_anomalies (delay jump > 20 min between consecutive timing points)
+  ──► notify (short_circuit)
+outlet: silver.train_running
+```
+
+**Shows.** Streaming semantics under batch orchestration; `max_active_runs=1`; `dagrun_timeout`; skip on no data.
+**Patterns.** Kappa-lite micro-batching, checkpointed exactly-once sink, schema upcasting, dead-letter topic.
+
+---
+
+#### ry12 — `ry12_yard_dwell_mart` · Tier 3
+
+**Schedule.** `AssetOrTimeSchedule(timetable=CronTriggerTimetable("0 2 * * *"), assets=[silver.wagon_events])`: runs on new data, and at least daily.
+
+```
+affected_dates (union of triggering events' extra ∪ D-1)
+  ──► build_dwell (yard-dwell-gold → branch audit_<run>)
+  ──► audit (DQ: dwell ≥ 0; conservation in = out + Δstock per yard/day; p99 sanity)
+  ──► publish (fast-forward) ──► export_mart (Postgres staging → swap in one transaction)
+outlet: gold.yard_dwell
+```
+
+**Logic.** Sessionize wagon visits per `(wagon, yard)` with window functions (arrival → departure; an open visit means the wagon is still in the yard); hump throughput per hour; classification-track occupancy; rip-track (bad-order) counts and repair times.
+**Patterns.** Write-Audit-Publish as visible tasks; conservation-law DQ; atomic serving swap.
+
+---
+
+#### ry13 — `ry13_delay_attribution_otp` · Tier 3
+
+**Schedule.** `silver.train_running & silver.delay_reports`. Both must have new events, which in practice means daily, after the IM report arrives.
+
+```
+affected_dates
+  ├─► [otp]         compute_train_otp ──► audit_otp
+  └─► [attribution] segment_delays (delay increments between consecutive timing points)
+                    ──► allocate_primary (match IM reports; unexplained → UNATTRIBUTED)
+                    ──► propagate_secondary (knock-on via wagon connections at yards; depth ≤ 5; cycle guard)
+                    ──► flag_weather (join silver.weather_hourly)
+                    ──► audit_attribution (Σ attributed = Σ delay per train ± 1 min)
+  ──► publish_all (fast-forward both tables only if both audits pass) ──► export_marts
+outlets: gold.train_otp, gold.delay_attribution
+```
+
+**Shows.** AND asset condition; nested TaskGroups; parallel branches joined by one publish gate; column-level lineage in Marquez.
+**Patterns.** Allocation with a conservation invariant; bounded graph propagation; all-or-nothing multi-table publish.
+
+---
+
+#### ry14 — `ry14_wagon_eta_planner` · Tier 4
+
+**Schedule.** `*/30 * * * *`, `max_active_runs=1`. The as-of time is the run's `logical_date`.
+
+```
+pin_snapshots (Iceberg snapshot ids as of logical_date: schedule_effective, train_running, wagon_events, dim_wagon)
+  ──► build_connections (predicted legs = plan + propagated current delay)
+  ──► plan_routes (mapPartitions → Scala planner: CSA with per-yard minimum connection time = classification + assembly)
+  ──► detect_missed_connections ──► audit ──► publish gold.wagon_eta
+  ──► new_at_risk? (short_circuit) ──► email_digest
+```
+
+**Key pattern: reproducible runs.** Every read uses `TIMESTAMP AS OF` (pinned snapshot ids), so a rerun next week gives the same answer as the original run. `ry17` snapshot retention must exceed this window.
+**Tests.** Planner oracle test: CSA must equal brute-force Dijkstra on thousands of random small networks (ScalaCheck). Monotonicity: adding a connection never makes the earliest arrival later. No-route case.
+
+---
+
+#### ry15 — `ry15_dq_sentinel` · Tier 4
+
+**Schedule.** `@hourly`.
+
+```
+[freshness_checks, volume_anomaly_checks, quarantine_rate_checks, stuck_run_checks (REST API v2, read-only token)]
+  ──► scorecard (gold.dq_scorecard + mart)
+  ──► route_alerts (@task.branch: page | digest | none; cooldown via ops.alert_state)
+  ──► notify
+```
+
+**Config.** `config/slos.yaml`: freshness per asset with business-hours windows (`silver.train_running` < 30 min, `silver.delay_reports` by 06:00 UTC, timetables weekly), plus volume baselines.
+**Also.** Business-critical DAGs declare **Deadline Alerts**, e.g. ry18 must finish within 2 h of its scheduled time and ry13 within 90 min of being queued. The sentinel covers what Deadline Alerts cannot see: data that never arrived, so no run was ever created.
+**Patterns.** Data SLOs, which differ from pipeline success; robust anomaly detection (median/MAD over a same-weekday baseline); alert dedup with cooldown.
+
+---
+
+#### ry16 — `ry16_reprocessing_controller` · Tier 4
+
+**Schedule.** `None`. **Params:** `domain` (enum), `date_from`, `date_to`, `mode` ∈ {`replay_from_landing`, `rebuild_silver`, `rebuild_gold`}, `dry_run`, `reason` (required, audited).
+
+```
+validate_request (≤ 31 days; no future dates; domain/mode compatible) ──► plan_partitions ──► snapshot_before
+  ──► reprocess_day.expand(day)  [pool reprocessing]
+  ──► verify (counts / checksums / DQ vs before)
+  ──► decide (@task.branch) ─┬─► commit   (emit silver.<domain> with extra affected_dates → gold DAGs recompute on their own)
+                             └─► rollback (Iceberg rollback_to_snapshot on touched tables)
+  ──► audit_log (ops.reprocessing_log) ──► notify
+```
+
+**Shows.** Params forms; emitting asset events by hand so recomputation propagates through the normal graph without hard-wired triggers; dry-run mode.
+**Patterns.** Replay from immutable raw; compensating rollback; limited blast radius; audit trail.
+
+---
+
+#### ry17 — `ry17_lakehouse_maintenance` · Tier 4
+
+**Schedule.** Daily 03:30 UTC; heavier operations on Sundays via a branch.
+
+```
+tables_from_catalog ──► rewrite_data_files.expand(table) ──► rewrite_manifests.expand(table)
+  ──► expire_snapshots.expand(table)  (retain ≥ 7 days and ≥ 10 snapshots: must cover ry14/ry16 time travel)
+  ──► remove_orphan_files (older than 3 days, so in-flight writes are never deleted)
+  ──► landing_retention (raw 90 d, quarantine 30 d) ──► remote_archive_cleanup (> 30 d)
+  ──► airflow_db_clean (Airflow image container running `airflow db clean`) ──► vacuum_analyze_marts
+```
+
+**Shows.** Operations as code; mapping over a runtime list; CLI tools in containers (tasks cannot touch the metadata DB directly); a pool so maintenance never competes with ry12–ry14.
+
+---
+
+#### ry18 — `ry18_partner_outbound` · Tier 4
+
+**Schedule.** Custom **`FreightWorkingDayTimetable`** plugin: 06:00 local on network working days, skipping weekends and holidays (calendar from config). Monday's data interval covers Friday 06:00 → Monday 06:00.
+
+```
+completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and DQ green)
+  ──► partners (config) ──► render_extract.expand(partner) (partner-scoped movements, ETAs, dwell KPIs; CSV + XML)
+  ──► package.expand (zip + manifest.json: sha256, row counts; deterministic names)
+  ──► deliver.expand (SFTP upload as *.part, then rename; skip if already in ops.delivery_ledger)
+  ──► notify_partners (email)
+```
+
+**Shows.** Custom timetable (`next_dagrun_info`, `infer_manual_data_interval`, serialization); completeness sensor; mapping per partner.
+**Patterns.** Delivery ledger (outbox); atomic, idempotent remote publish.
+**Tests.** Timetable across weekends, holidays and year boundaries; serialization round-trip; redelivery is a no-op.
+
+---
+
+## 10. Cross-cutting concerns
+
+### 10.1 Idempotency and determinism
+
+- No wall clock in business logic. Python uses `logical_date`, the data interval or an explicit as-of time; JVM code takes an injected `java.time.Clock`.
+- Landing is content-addressed. Output file names are deterministic.
+- Writes are MERGE on natural keys or dynamic overwrite of the interval's partitions, never a blind append (bronze is deduplicated on `(_file_sha256, _record_offset)`).
+- WAP branches are named after the run, so a retry replaces its own branch.
+- **Idempotency test:** every job runs twice in a test against the same input, and the resulting table data (row-level hash) must be identical.
+
+### 10.2 Late and out-of-order data policy
+
+| Domain | Allowed lateness | Within window | Beyond window |
+|---|---|---|---|
+| Wagon events | 7 days | Recompute affected dates (silver → gold through asset extras) | `LATE_BEYOND_WINDOW` quarantine → ry16 replay |
+| Train running | 48 h (stream watermark) | Event-time dedup | Quarantine → ry16 |
+| Delay reports | Restatements to T+7 | New version supersedes | Accepted as a version and flagged |
+| Fleet master | n/a | Watermark + overlap | Weekly reconciliation |
+
+### 10.3 Time
+
+- All timestamps are stored in UTC (Spark session time zone forced to UTC, `-Duser.timezone=UTC`, containers `TZ=UTC`, Postgres `timestamptz`).
+- Local time appears only where business needs it (timetable display), as an extra column with the location's zone ID.
+- Only `java.time` / `zoneinfo`. No `java.util.Date`, no naive datetimes in Python (ruff `DTZ` rules).
+
+### 10.4 Error taxonomy
+
+| Class | Example | Detection | Action | Retry |
+|---|---|---|---|---|
+| Transient infrastructure | FTP timeout, S3 503 | Exception | Retry with exponential backoff | Yes |
+| No data | Empty inbox | Sensor soft-fail / exit 10 | Skip | No |
+| Record-level data error | Bad check digit | Validation | Quarantine the record, continue; alert if the rate exceeds the threshold | No |
+| File-level contract violation | Truncated XML, missing trailer | `validate` / exit 30 | Quarantine the file, notify the partner | No |
+| Blocking DQ | Conservation violated | Audit / exit 20 | Don't publish; keep the audit branch; alert | No |
+| Bug | Unexpected exception | Exit 1 | Limited retries, then fail + alert | Limited |
+
+### 10.5 Observability
+
+- **Logs:** JVM jobs log JSON (log4j2 `JsonTemplateLayout`) with MDC fields `dag_id, run_id, task_id, try_number, job`. DockerOperator streams container output into Airflow task logs. Python uses structured logging.
+- **Metrics:** Airflow StatsD → statsd-exporter → Prometheus. Job metrics (rows in/out/rejected, duration) come from the result JSON into `ops.job_runs`, which Grafana reads directly. That is simpler than a Pushgateway.
+- **Lineage:** the OpenLineage Airflow provider plus the `openlineage-spark` listener feed Marquez. `RailyardJobOperator` contributes input/output facets, so container jobs are not black boxes.
+- **Dashboards** (provisioned as code):
+  - *Signal box*: platform health, DAG success and duration, pool usage;
+  - *Inspection*: DQ scorecard, quarantine rates per partner;
+  - *Yard*: dwell, hump throughput, track occupancy;
+  - *Network*: OTP, delay attribution, at-risk wagons.
+
+### 10.6 Security
+
+- No secrets in git: `.env.example` only, `gitleaks` in pre-commit and CI.
+- DockerOperator talks to **docker-socket-proxy**, which allows only the API endpoints it needs. No container mounts the raw socket. Production replaces this with KubernetesPodOperator and namespaced RBAC.
+- Custom images run as non-root, with read-only root filesystems where possible and memory/CPU limits on job containers.
+- Images are pinned by digest in CI; Trivy image scanning; CycloneDX SBOMs for Gradle and Python; Renovate for updates.
+- Airflow: SimpleAuthManager locally; FAB or OIDC (Keycloak) in production. Fernet key and JWT secret are generated by `just init`.
+- Network segmentation in Compose: a `sources` network (FTP, SFTP, Kafka, TMS) and a `platform` network. Job containers join only what they need.
+
+### 10.7 Configuration
+
+- 12-factor layering: `defaults.yaml` → `env/{local,ci,prod}.yaml` → environment variables.
+- Typed config everywhere: pydantic (Python), PureConfig (Scala), records with validation (Java).
+- Feature switches for optional sources (`LIVE_WEATHER=false`, `STREAMING_ENABLED=true`).
+
+---
+
+## 11. Testing strategy and the 95 % coverage gate
+
+### 11.1 Test pyramid
+
+| Layer | Python (Airflow) | Java | Scala / Spark | When |
+|---|---|---|---|---|
+| **Unit** | pytest; task callables via `.function`; pure `logic/` | JUnit Jupiter + AssertJ + Mockito; **jqwik** property tests | ScalaTest + **ScalaCheck**; shared local SparkSession | every commit (< 3 min) |
+| **Component** | pyftpdlib (in-process FTP), Testcontainers (SFTP, Postgres) for hooks and triggers | Testcontainers (Postgres for Flyway, FTP for simulator writers) | Spark + Iceberg on a Hadoop catalog in a temp dir | every PR |
+| **DAG integrity** | DagBag + AST rules (§8.5) | — | — | every commit |
+| **Contract** | Job result JSON schema; sources.yaml schema | Simulator output vs XSD / JSON Schema; parsers accept all `contracts/samples` | Job CLI contract (args, exit codes, result line) | every PR |
+| **Integration** | `dag.test()` with real containers for selected DAGs | — | Spark + Iceberg JDBC catalog + SeaweedFS (Testcontainers) | every PR |
+| **End-to-end** | `e2e/`: Compose stack → simulator `dst_weekend` scenario (seed 42) → drive DAGs via REST API v2 (backfill + asset cascade) → compare marts with ground truth | | | PR (short) / nightly (full) |
+| **Non-functional** | Idempotency (run twice), chaos (kill FTP mid-transfer, malformed files), performance (10× volume) | | | nightly |
+
+### 11.2 Key test suites
+
+| Area | Cases |
+|---|---|
+| `WagonNumber` | Known valid `21 81 2471 217-3`; property: computed check digit always validates; property: **every single-digit substitution is detected**; formatting/normalisation (spaces, dashes) |
+| CIF parser | P1–P4; transaction types N/D/R; unknown record types; missing `ZZ` → contract violation |
+| TAF XML parser | Namespace/version variants; unknown elements tolerated (forward compatibility); 100 MB file under a capped heap (streaming proof) |
+| Effective schedule | Table-driven STP precedence; DST dates; validity edges |
+| Survivorship / dedup | Source priority, tolerance window, identical duplicates, near-duplicates |
+| SCD2 | §9.3 ry10 matrix |
+| Dwell | Conservation; open visits; rip-track exclusion |
+| Attribution | Allocation sums; bounded propagation; cycle guard |
+| Planner | Oracle vs Dijkstra; monotonicity; minimum connection times; no route |
+| Airflow package | Exit-code mapping in `RailyardJobOperator` (mocked Docker client); secret masking; trigger behaviour; factory; Params schemas; timetable maths and serialization; branch callables |
+| Simulator | Same seed → byte-identical output (golden hash); fault rates within statistical tolerance |
+
+### 11.3 Coverage enforcement (ADR-0010)
+
+| Stack | Tool | Gate |
+|---|---|---|
+| Python | `pytest-cov` with branch coverage | One combined line-and-branch figure ≥ 95 % for `railyard_airflow` and `dags` (coverage.py cannot gate them separately); `diff-cover --fail-under=95` on PRs, so new code cannot dilute the total |
+| Java | JaCoCo `jacocoTestCoverageVerification` | Per module: LINE ≥ 0.95 **and** BRANCH ≥ 0.95 |
+| Scala | scoverage (Gradle plugin) | Per module: statement ≥ 95 % **and** branch ≥ 95 % |
+| Aggregate | Cobertura merge → CI summary (Codecov optional) | Informational |
+
+**Rules that keep 95 % honest:**
+
+- **Exclusions only for:** generated sources, `if TYPE_CHECKING:` blocks, abstract `raise NotImplementedError`. Every new exclusion needs a comment and reviewer sign-off.
+- Entry points stay thin and testable. `main(args)` delegates to `Cli.run(args): Int`, which is tested through picocli `CommandLine.execute`. Spark `run` delegates to a pure `transform`.
+- DAG files hold no logic, so importing them covers them, and the task callables are tested in the library.
+- Gates are on **from Phase 0** and are never lowered (ratchet).
+- Coverage is not quality, so we add: **mutation testing** (PIT for `domain` and `parsers`, nightly, target ≥ 75 % mutation score; mutmut for `logic/`, advisory), property-based testing, and oracle testing.
+
+### 11.4 Test data
+
+- `data/golden/<scenario>/`: small committed fixtures with expected outputs.
+- Larger datasets are generated on demand from a seed and never committed.
+- No real partner data in the repository, ever.
+- Spark test defaults: `local[2]`, `spark.sql.shuffle.partitions=2`, UI disabled, one session per test JVM, a DataFrame equality helper that ignores row order but checks the schema.
+
+---
+
+## 12. Docker Compose design
+
+### 12.1 Files and profiles
+
+- `compose.yaml`: all services with profiles, `name: railyard` (fixed project name, so the network name `railyard_platform` is deterministic for DockerOperator).
+- `compose.override.yaml`: development (bind-mounted DAGs and package, published ports).
+- `compose.ci.yaml`: no host ports, no source mounts, databases in memory.
+- `compose.tools.yaml`: the toolchain (Python tests and linters, Gradle) as containers *(Phase 0)*.
+
+| Profile | Services | Approx. RAM |
+|---|---|---|
+| *(core, default)* | `airflow-apiserver`, `airflow-scheduler`, `airflow-dag-processor`, `airflow-triggerer`, `airflow-init`¹, `airflow-postgres`, `warehouse-postgres`, `legacy-tms-postgres`, `seaweedfs` (creates its buckets itself), `db-migrate`¹, `ftp`, `sftp`, `wiremock`, `mailpit`, `simulator`, `docker-socket-proxy` | ~2 GB measured, without the simulator |
+| `streaming` | `kafka` (KRaft), `kafka-init`¹ (topics) | +0.4 GB measured |
+| `observability` | `statsd-exporter`, `prometheus`, `grafana` | +0.5 GB |
+| `lineage` | `marquez`, `marquez-db`, `marquez-web` | +1 GB |
+| `celery` | `valkey`, `airflow-worker` ×2, `flower` | +1.5 GB |
+| `spark-cluster` | `spark-master`, `spark-worker` ×2 (alternative to local mode) | +3 GB |
+| `build` | `ingest-cli`, `spark-jobs` image builds (never long-running) | — |
+
+¹ one-shot init container. Each needs a dependant with `depends_on: condition: service_completed_successfully`; without one, `docker compose up --wait` reports it as a failure *(Phase 0)*.
+
+`just up` starts core + streaming. `just up-all` starts everything except `celery` and `spark-cluster`.
+
+### 12.2 Practices
+
+- A health check on every long-running service, and `depends_on: condition: service_healthy`.
+- All image versions pinned in `compose.yaml`; images that only publish a moving tag are pinned by digest. A YAML anchor (`x-airflow`) avoids repetition.
+- **Job containers get no bind mounts.** DockerOperator mount paths are resolved on the *Docker host*, not inside the Airflow container, a classic pitfall. Jobs receive configuration through arguments and environment variables, and data only through object storage.
+- Job image tags are configuration (`RAILYARD_JOB_IMAGE_TAG`), so tests and production pin exact versions, and a DAG and its job contract upgrade together.
+- Named volumes; `just reset` wipes all state.
+- FTP passive ports: a fixed range (e.g. 30000–30009), published and announced.
+
+### 12.3 Windows host notes (your environment)
+
+- Your machine runs **Rancher Desktop** with the WSL2 backend; everything here is verified on it *(Phase 0)*. Docker Desktop should work the same way. WSL2 needs ≥ 10 GB RAM once the Spark jobs arrive.
+- For bind-mount performance, consider cloning the repository inside the WSL2 filesystem. The Windows path works but DAG reloads are slower.
+- `.gitattributes`: `* text=auto eol=lf`, with explicit `eol=lf` for `*.sh`, `Dockerfile` and `*.yaml`, so containers never see CRLF scripts.
+- **Toolchain in containers:** `just build` / `just test` can run Gradle and uv inside builder containers, so the host needs only Docker, Python 3 and `just`. A `.devcontainer/` (JDK 21, Python 3.12, uv, just) gives IDE parity.
+
+---
+
+## 13. Repository layout
+
+```
+railyard/
+├── README.md                      # quickstart: just init && just up
+├── justfile
+├── .env.example
+├── .gitattributes  .gitignore  .editorconfig  .pre-commit-config.yaml
+├── .devcontainer/
+├── .github/workflows/             # ci.yml, nightly.yml
+├── ruff.toml                      # one Python lint config for the whole repository
+├── compose.yaml  compose.override.yaml  compose.ci.yaml  compose.tools.yaml
+├── infra/                         # config mounted into services
+│   ├── ftp/  sftp/  wiremock/mappings/  grafana/{dashboards,provisioning}/
+│   ├── prometheus/  statsd/  kafka/  seaweedfs/  airflow/{pools.json}
+├── airflow/
+│   ├── Dockerfile                 # FROM apache/airflow:<ver>-python3.12 + providers (constraints) + railyard_airflow
+│   ├── pyproject.toml  requirements.txt  requirements-dev.txt
+│   ├── dags/
+│   │   ├── ry01_signal_check.py … ry18_partner_outbound.py
+│   │   └── config/{sources.yaml, slos.yaml, partners.yaml, calendars/}
+│   ├── src/railyard_airflow/      # §8.2
+│   └── tests/{unit,dags,component,integration}/
+├── jvm/
+│   ├── settings.gradle.kts  build.gradle.kts  gradle/libs.versions.toml  gradlew(.bat)
+│   ├── build-logic/               # convention plugins: java-conventions, scala-conventions, spark-job, coverage, docker-image
+│   ├── domain/  contracts/  parsers/  ingest-cli/  simulator/
+│   ├── spark-common/  spark-jobs/  planner/  db-migrations/
+│   └── config/dq/*.yaml
+├── contracts/                     # XSD, JSON Schema, samples (versioned; also packaged by jvm/contracts)
+├── data/golden/<scenario>/        # small fixtures + expected outputs
+├── sim/network.yaml  sim/scenarios/*.yaml
+├── e2e/                           # pytest suite driving the Compose stack via REST API v2
+├── spikes/                        # repeatable proofs of the risky integrations
+└── docs/
+    ├── PLAN.md                    # this document
+    ├── adr/  architecture/  dags/<dag_id>.md  runbooks/
+```
+
+---
+
+## 14. Developer workflow and CI/CD
+
+### 14.1 `just` recipes
+
+| Recipe | Does |
+|---|---|
+| `init` | Create `.env` from the example, generate Fernet/JWT keys, check prerequisites |
+| `up` / `up-all` / `down` / `reset` | Stack lifecycle |
+| `build` | Gradle build + Jib or Docker image builds + Airflow image |
+| `test`, `test-py`, `test-jvm` | Unit + component tests with coverage gates |
+| `coverage` | Open the merged HTML reports |
+| `lint` / `fmt` | ruff, mypy, spotless (palantir-java-format), scalafmt, scalafix, hadolint, yamllint |
+| `sim scenario=… days=… seed=…` | Generate a scenario onto the sources |
+| `trigger dag=…` | Trigger a DAG through the REST API |
+| `e2e` | Full end-to-end suite |
+| `logs svc=…` | Tail service logs |
+
+### 14.2 Conventions
+
+- Trunk-based development, short-lived branches, Conventional Commits, PR template (tests, coverage, docs, ADR if a decision changed).
+- Pre-commit: ruff (lint + format), mypy, gitleaks, yamllint, hadolint, end-of-file, large-file guard. Gradle format checks run in CI (too slow for a hook).
+- Each DAG's `doc_md` is rendered from `docs/dags/<dag_id>.md`, so the docs have a single source.
+
+### 14.3 CI pipeline (GitHub Actions)
+
+```mermaid
+flowchart LR
+    lint["lint: ruff, mypy, spotless, scalafmt, hadolint, compose config -q"] --> py["test-python + 95% gate"]
+    lint --> jvm["test-jvm (Gradle check) + JaCoCo/scoverage 95% gates"]
+    py --> img["build images + Trivy + SBOM"]
+    jvm --> img
+    img --> e2e["e2e: compose ci, dst_weekend scenario, assertions"]
+    e2e --> rep["publish reports and artifacts"]
+```
+
+Nightly adds mutation tests, the 10× performance scenario, the chaos scenario and `pip-audit` / dependency audits. Images are tagged with the git SHA; releases use SemVer tags.
+
+---
+
+## 15. Delivery roadmap
+
+Vertical slices: every phase ends with something runnable and with all coverage gates green. Sizes are relative: S < M < L.
+
+| Phase | Size | Deliverables | Definition of Done |
+|---|---|---|---|
+| **0 Foundations & spikes** ✅ | M | Repo skeleton, tooling, CI with gates, `justfile`, `.env.example`, Compose core, ADRs 0001–0012. **Spike A:** Spark 4 + Iceberg + SeaweedFS + JDBC catalog (write, MERGE, branch, fast-forward). **Spike B:** DockerOperator via socket proxy on the Compose network (logs, XCom last line, exit codes). **Spike C:** FTP passive mode on Docker Desktop/Windows. **Spike D:** Kafka `AssetWatcher` support. **ry01** | `just up` healthy; ry01 green; CI green; version matrix pinned |
+| **1 Domain, contracts, simulator** | M | `domain`, `contracts`, `simulator` (batch, real-time, admin API), golden `dst_weekend` scenario, `db-migrations`. **ry02, ry03** | Simulator output passes contract tests; golden hash stable |
+| **2 Receiving & ingestion** | L | `parsers`, `ingest-cli`, `spark-common` (job framework, IcebergIO, DQ v1), bronze + silver jobs; plugin package (operator, trigger, factory, task-group template, registry hook). **ry04–ry08** | First E2E: landing → silver for the golden scenario |
+| **3 Enrichment & advanced sources** | M | WireMock mappings, TMS seed + change generator, Kafka streaming job. **ry09–ry11** | Backfill of ry09 over the scenario; SCD2 and streaming idempotency tests |
+| **4 Gold & quality** | L | WAP, DQ v2 (invariants), mart export, Grafana dashboards, OpenLineage + Marquez. **ry12, ry13, ry15** | Gold vs ground truth within tolerance; DQ scorecard live |
+| **5 Expert** | L | `planner` (CSA), **ry14, ry16, ry17, ry18**, custom timetable plugin | Reproducible ETA reruns; reprocess + rollback demo; outbound delivered idempotently |
+| **6 Hardening** | M | Scenarios `storm`, `partner_outage`, `schema_drift`; 10× performance run; chaos tests; mutation testing; security scans; runbooks; README walkthrough | All success criteria S1–S6 met |
+
+**Suggested implementation order within each phase:** contract → domain/pure logic (test-first) → job → DAG wiring → E2E assertion → docs.
+
+---
+
+## 16. Risks and mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Airflow 3 API and provider churn | Broken DAGs on upgrade | Pin with the constraints file; ruff `AIR` rules; integrity tests; upgrade behind CI |
+| Spark 4 / Iceberg / Java compatibility gaps | Blocks the processing layer | Phase 0 Spike A first; documented fallback to Spark 3.5 |
+| Docker socket = host root | Security | Socket proxy with minimal API surface; KubernetesPodOperator in production |
+| Spark container start-up (~10–20 s per task) | Slow E2E, long DAGs | Light work in `ingest-cli` (plain JVM); combine steps where visibility isn't needed; optional `spark-cluster` profile |
+| Laptop resources | Stack won't start | Profiles; `spark_jobs` pool; memory limits; core profile ≤ 8 GB |
+| Windows specifics (CRLF, bind-mount speed, FTP passive mode) | Confusing failures | `.gitattributes`, WSL2 guidance, Spike C, containerised toolchain |
+| Event-driven Kafka scheduling is slow | Backlog on busy topics | Settled in Phase 0: ry11 uses cron micro-batches (ADR-0012) |
+| Coverage gaming | False confidence | Thin entry points, an exclusion policy, mutation and property tests, ground-truth E2E |
+| Synthetic data that is too clean | Pipelines unprepared for reality | Fault injection profiles; optional real-data adapters; chaos scenario |
+| Scope creep (18 DAGs + 9 JVM modules) | Delivery slips | Strict phase gates; tiers 1–3 (13 DAGs) are the core commitment, tier 4 can slip without breaking the platform |
+
+---
+
+## 17. Decisions needed (with recommended defaults)
+
+All defaults were accepted on 2026-12-24.
+
+| # | Decision | Recommended default | Alternative |
+|---|---|---|---|
+| D1 | Data sources | **Synthetic-first** + WireMock; live Open-Meteo/RINF optional | Include Network Rail open data from the start (needs registration) |
+| D2 | Spark deployment | **Container per task, `local[*]`** | Standalone cluster as default |
+| D3 | Table format | **Iceberg** (JDBC catalog) | Plain Parquet + Postgres (simpler, no WAP or time travel) |
+| D4 | JVM build tool | **Gradle** (Kotlin DSL) | sbt (more idiomatic for Scala-only) |
+| D5 | Executor | **LocalExecutor** (Celery as a profile) | CeleryExecutor by default |
+| D6 | CI platform | **GitHub Actions** | GitLab CI / none for now |
+| D7 | Simulator language | **Java 21** | Scala |
+| D8 | Object storage | **SeaweedFS** | Garage; MinIO if your organization licenses it |
+| D9 | Coverage scope | **95 % line + branch, per module** | 95 % line only / aggregate only |
+
+---
+
+## Appendix A: pattern catalog
+
+| Category | Pattern | Where |
+|---|---|---|
+| Integration (EIP) | Content-based router | ry05 |
+| | Dead-letter channel / quarantine | ry05, ry07, ry11 (DLQ topic) |
+| | Normalizer / canonical data model | ry07 |
+| | Claim check | All DAGs (XCom carries references only) |
+| | Idempotent receiver | ry04 (sha256 registry) |
+| | Message store / waybill | Manifests + `ops.file_registry` |
+| | Wire tap | OpenLineage events |
+| Data engineering | Medallion zones | §4.3 |
+| | Write-Audit-Publish | ry12, ry13, ry14 |
+| | SCD Type 2 | ry10 |
+| | Bitemporal facts | ry08 |
+| | High-watermark incremental with overlap | ry10 |
+| | Affected-partition recompute | ry07 → ry12, ry08 → ry13 |
+| | Survivorship deduplication | ry07 |
+| | As-of snapshot isolation (time travel) | ry14 |
+| | Replay from immutable raw | ry16 |
+| | Delivery ledger (outbox) | ry18 |
+| | Compaction and retention | ry17 |
+| | Conservation-law data-quality checks | ry12, ry13 |
+| Software design | Hexagonal / ports and adapters | JVM modules |
+| | Functional core, imperative shell | Spark `transform` vs `run`; planner |
+| | Template Method | `SparkJob`, `ingest_pipeline` TaskGroup |
+| | Factory | ry04 DAG factory |
+| | Strategy | Completeness strategies, parsers per format |
+| | Chain of responsibility | Classifier sniffers |
+| | Value object | `WagonNumber`, `TrainUid`, `LocationCode` |
+| | Sealed ADT + accumulated validation | Domain events, `Validation` |
+| | Dependency injection of `Clock` | All JVM jobs |
+| Airflow | TaskFlow, Assets, asset expressions, AssetOrTimeSchedule | §8.4 |
+| | Dynamic task mapping + `map_index_template` | ry04, ry09, ry16, ry17, ry18 |
+| | Deferrable operators + custom trigger | ry04 |
+| | Pools, branching, trigger rules, TaskGroups | throughout |
+| | Params forms | ry03, ry16 |
+| | Custom Timetable plugin | ry18 |
+| | Notifiers, Deadline Alerts | ry01, ry15 |
+| Testing | Test pyramid, contract tests | §11 |
+| | Property-based and oracle testing | domain, planner |
+| | Golden datasets with ground truth | simulator + e2e |
+| | Mutation, idempotency, chaos tests | nightly |
+
+## Appendix B: glossary
+
+| Term | Meaning |
+|---|---|
+| **RU** | Railway undertaking: the operator that runs trains and owns or leases wagons |
+| **IM** | Infrastructure manager: owns the network, allocates paths, reports delays |
+| **TAF TSI** | EU Technical Specification for Interoperability, Telematics Applications for Freight: standard messages for train and wagon data exchange |
+| **UIC wagon number** | 12-digit European wagon identifier with a self-check digit |
+| **CIF** | Common Interface File: the fixed-width timetable format used in Great Britain |
+| **TIPLOC** | Timing point location code (GB) |
+| **STP** | Short-term planning indicator: Permanent, Overlay, New, Cancellation |
+| **Hump** | Raised track in a classification yard; wagons roll by gravity onto sorting tracks |
+| **Rip track** | Track where defective (bad-order) wagons are set aside for repair |
+| **Dwell time** | Time a wagon spends in a yard between arrival and departure |
+| **OTP** | On-time performance |
+| **WAP** | Write-Audit-Publish |
+| **SCD2** | Slowly changing dimension type 2: full history with validity intervals |
+| **CSA** | Connection Scan Algorithm: earliest-arrival routing over timetable connections |
+| **Asset** | Airflow 3's data-aware scheduling unit (previously called "Dataset") |

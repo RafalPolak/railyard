@@ -1,0 +1,34 @@
+# Containerised toolchain: the host needs only Docker. Used by the justfile and by CI.
+name: railyard-tools
+
+services:
+  py:
+    image: railyard/airflow:test
+    build:
+      context: .
+      dockerfile: airflow/Dockerfile
+      target: test
+    user: "${TOOLS_UID:-50000}:0"
+    working_dir: /repo/airflow
+    entrypoint: ["/entrypoint", "python", "-m"]
+    environment:
+      # The checkout wins over the copy baked into the image.
+      PYTHONPATH: /repo/airflow/src:/repo/airflow
+      PYTHONDONTWRITEBYTECODE: "1"
+      RAILYARD_DOCS_DIR: /repo/docs/dags
+      COVERAGE_FILE: /tmp/.coverage
+      MYPY_CACHE_DIR: /tmp/mypy
+      RUFF_CACHE_DIR: /tmp/ruff
+    volumes: [".:/repo"]
+
+  jvm:
+    image: gradle:9.9.4-jdk21-noble
+    working_dir: /repo/jvm
+    environment:
+      GRADLE_USER_HOME: /cache
+    volumes:
+      - .:/repo
+      - gradle-cache:/cache
+
+volumes:
+  gradle-cache:
