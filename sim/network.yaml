@@ -1,0 +1,96 @@
+# The fictional freight network. Every place and company is invented; country codes XA and XB are
+# reserved for private use in ISO 3166. Changing anything here changes the golden data: `just golden`.
+timezone: Europe/Warsaw # the infrastructure manager's clock: service days and publication times
+
+railway_undertakings:
+  - { code: RA, name: Aurora Rail Freight, country: XA }
+  - { code: RB, name: Bursztyn Cargo, country: XB }
+  - { code: RC, name: Compass Wagonload, country: XA }
+
+# reporters: which partners report wagon movements here (RA: XML, RB: CSV). Two reporters mean
+# that every event arrives twice, with slightly different times.
+locations:
+  - { id: 1, code: XA10010, tiploc: NRTHGTY, local_code: NGT, name: Northgate Yard, local_name: Północna Brama, kind: YARD, timezone: Europe/Warsaw, latitude: 52.41, longitude: 16.92, tracks: 24, hump_per_hour: 120, reporters: [RA] }
+  - { id: 2, code: XA10020, tiploc: ESTFLDY, local_code: EFD, name: Eastfield Yard, local_name: Wschodnie Błonia, kind: YARD, timezone: Europe/Warsaw, latitude: 52.23, longitude: 21.01, tracks: 16, hump_per_hour: 90, reporters: [RA, RB] }
+  - { id: 3, code: XB20010, tiploc: WOLKAYD, local_code: SWK, name: Stara Wólka Yard, local_name: Stara Wólka Węglowa, kind: YARD, timezone: Europe/Vilnius, latitude: 54.69, longitude: 25.28, tracks: 12, hump_per_hour: 75, reporters: [RB] }
+  - { id: 4, code: XA10110, tiploc: PRTHVN, local_code: PHV, name: Porthaven Docks, local_name: Port Główny, kind: TERMINAL, timezone: Europe/Warsaw, latitude: 53.43, longitude: 14.55, reporters: [RA] }
+  - { id: 5, code: XA10120, tiploc: LAKOWAS, local_code: LKS, name: Łąkowa Steelworks, local_name: Huta Łąkowa, kind: TERMINAL, timezone: Europe/Warsaw, latitude: 50.29, longitude: 19.02, reporters: [RA] }
+  - { id: 6, code: XA10130, tiploc: QRRYHLL, local_code: QHL, name: Quarry Hill, local_name: Kamieniołom Górny, kind: TERMINAL, timezone: Europe/Warsaw, latitude: 50.87, longitude: 20.63, reporters: [RA] }
+  - { id: 7, code: XB20110, tiploc: ZABIDOL, local_code: ZBD, name: Żabi Dół Terminal, local_name: Żabi Dół, kind: TERMINAL, timezone: Europe/Vilnius, latitude: 55.70, longitude: 21.14, reporters: [RB] }
+  - { id: 8, code: XB20120, tiploc: SWIERKW, local_code: SWR, name: Świerkowo Sawmill, local_name: Świerkowo Tartak, kind: TERMINAL, timezone: Europe/Vilnius, latitude: 54.40, longitude: 24.05, reporters: [RB] }
+  - { id: 9, code: XB20130, tiploc: DEBOWAC, local_code: DBW, name: Dębowa Chemical Works, local_name: Zakłady Dębowa, kind: TERMINAL, timezone: Europe/Vilnius, latitude: 55.73, longitude: 24.36, reporters: [RB] }
+  # Trains stop at the border for papers and a new driver.
+  - { id: 10, code: XA10900, tiploc: KAMIENW, local_code: KMW, name: Kamień West, local_name: Kamień Zachodni, kind: BORDER, timezone: Europe/Warsaw, latitude: 54.11, longitude: 22.93, halt_minutes: 25, reporters: [] }
+  - { id: 11, code: XB20900, tiploc: KAMIENE, local_code: KME, name: Kamień East, local_name: Kamień Wschodni, kind: BORDER, timezone: Europe/Vilnius, latitude: 54.40, longitude: 23.22, halt_minutes: 20, reporters: [] }
+  - { id: 12, code: XA10210, tiploc: ALDRJN, local_code: ADJ, name: Alder Junction, local_name: Olszynka, kind: JUNCTION, timezone: Europe/Warsaw, latitude: 52.73, longitude: 15.24, reporters: [] }
+  - { id: 13, code: XA10220, tiploc: BRCHLP, local_code: BLP, name: Birch Loop, local_name: Brzozowa, kind: JUNCTION, timezone: Europe/Warsaw, latitude: 51.40, longitude: 18.57, reporters: [] }
+  - { id: 14, code: XA10230, tiploc: MILLBDG, local_code: MBG, name: Mill Bridge, local_name: Młyński Most, kind: JUNCTION, timezone: Europe/Warsaw, latitude: 52.09, longitude: 19.95, reporters: [] }
+  - { id: 15, code: XB20210, tiploc: NWLAKAJ, local_code: NLJ, name: Nowa Łąka Junction, local_name: Nowa Łąka, kind: JUNCTION, timezone: Europe/Vilnius, latitude: 54.56, longitude: 23.35, reporters: [] }
+
+# Freight running times. Half minutes are real in timetables and a classic parser bug.
+links:
+  - { from: 4, to: 12, minutes: 58.5 }
+  - { from: 12, to: 1, minutes: 71 }
+  - { from: 6, to: 13, minutes: 83.5 }
+  - { from: 13, to: 1, minutes: 64 }
+  - { from: 5, to: 14, minutes: 96 }
+  - { from: 14, to: 2, minutes: 49.5 }
+  - { from: 1, to: 14, minutes: 112 }
+  - { from: 2, to: 10, minutes: 137.5 }
+  - { from: 10, to: 11, minutes: 14 }
+  - { from: 11, to: 15, minutes: 26.5 }
+  - { from: 15, to: 3, minutes: 78 }
+  - { from: 3, to: 7, minutes: 151 }
+  - { from: 15, to: 8, minutes: 44.5 }
+  - { from: 3, to: 9, minutes: 92 }
+
+# Regular services. The n-th departure gets train number + 2n, so the two directions of a line stay
+# odd and even. Departures are local times at the first location; days run Monday to Sunday.
+services:
+  - { number: 60100, ru: RA, route: [4, 12, 1], departures: ["03:40", "12:10", "23:20"], days: "1111111" }
+  - { number: 60101, ru: RA, route: [1, 12, 4], departures: ["02:30", "11:00", "20:45"], days: "1111111" }
+  - { number: 60200, ru: RC, route: [6, 13, 1], departures: ["04:15", "13:20", "22:50"], days: "1111110" }
+  - { number: 60201, ru: RC, route: [1, 13, 6], departures: ["01:50", "10:15", "19:30"], days: "1111110" }
+  - { number: 60300, ru: RA, route: [5, 14, 2], departures: ["05:05", "14:00", "21:35"], days: "1111111" }
+  - { number: 60301, ru: RA, route: [2, 14, 5], departures: ["00:40", "09:25", "18:10"], days: "1111111" }
+  - { number: 60400, ru: RB, route: [7, 3], departures: ["02:55", "11:45", "20:20"], days: "1111111" }
+  - { number: 60401, ru: RB, route: [3, 7], departures: ["04:35", "13:05", "22:10"], days: "1111111" }
+  - { number: 60500, ru: RC, route: [8, 15, 3], departures: ["06:20", "15:10", "23:35"], days: "1111110" }
+  - { number: 60501, ru: RC, route: [3, 15, 8], departures: ["03:15", "12:40", "21:25"], days: "1111110" }
+  - { number: 60600, ru: RB, route: [9, 3], departures: ["01:30", "10:50", "19:55"], days: "1111111" }
+  - { number: 60601, ru: RB, route: [3, 9], departures: ["05:50", "14:25", "23:05"], days: "1111111" }
+  - { number: 61000, ru: RA, route: [1, 14, 2], departures: ["00:15", "04:50", "07:40", "11:20", "15:35", "18:50", "22:25"], days: "1111111" }
+  - { number: 61001, ru: RA, route: [2, 14, 1], departures: ["01:20", "05:35", "08:30", "12:45", "16:15", "20:05", "23:50"], days: "1111111" }
+  - { number: 62000, ru: RB, route: [2, 10, 11, 15, 3], departures: ["00:55", "05:10", "08:05", "12:00", "16:40", "19:20", "23:30"], days: "1111111" }
+  - { number: 62001, ru: RB, route: [3, 15, 11, 10, 2], departures: ["02:05", "06:45", "09:50", "13:35", "17:25", "20:55", "23:15"], days: "1111111" }
+
+# series: the four type digits of the wagon number. share: weight in the fleet.
+wagon_types:
+  - { code: Eanos, description: Open high-sided wagon, series: "5375", tare_t: 23.5, payload_t: 66.5, length_m: 15.74, share: 30 }
+  - { code: Habbins, description: Covered wagon with sliding walls, series: "2742", tare_t: 27.0, payload_t: 63.0, length_m: 23.24, share: 18 }
+  - { code: Sgns, description: Container flat wagon, series: "4555", tare_t: 20.0, payload_t: 70.0, length_m: 19.74, share: 24 }
+  - { code: Zacns, description: Tank wagon, series: "7842", tare_t: 25.8, payload_t: 64.2, length_m: 16.40, share: 14 }
+  - { code: Falns, description: Self-discharging hopper wagon, series: "6635", tare_t: 25.5, payload_t: 64.5, length_m: 12.54, share: 8 }
+  - { code: Shimmns, description: Coil wagon with telescopic hood, series: "4667", tare_t: 22.0, payload_t: 68.0, length_m: 12.04, share: 6 }
+
+# Causes and responsibility in the style of UIC leaflet 450-2. weight: how often it happens.
+delay_codes:
+  - { code: "12", description: Train path planning error, party: IM, weight: 5, median_minutes: 9 }
+  - { code: "18", description: Dispatching decision, party: IM, weight: 14, median_minutes: 7 }
+  - { code: "21", description: Signalling fault, party: IM, weight: 14, median_minutes: 16, weather: true }
+  - { code: "25", description: Power supply fault, party: IM, weight: 5, median_minutes: 28, weather: true }
+  - { code: "31", description: Track defect, party: IM, weight: 8, median_minutes: 14, weather: true }
+  - { code: "35", description: Engineering work overrun, party: IM, weight: 7, median_minutes: 22 }
+  - { code: "51", description: Late train preparation, party: RU, weight: 20, median_minutes: 13 }
+  - { code: "57", description: No driver, party: RU, weight: 7, median_minutes: 31 }
+  - { code: "61", description: Locomotive failure, party: RU, weight: 8, median_minutes: 35, weather: true }
+  - { code: "64", description: Wagon defect en route, party: RU, weight: 5, median_minutes: 26 }
+  - { code: "82", description: Trespassers on the line, party: EXTERNAL, weight: 4, median_minutes: 24 }
+  - { code: "86", description: Inspection by an authority, party: EXTERNAL, weight: 3, median_minutes: 18 }
+  # Only the simulation of late connections creates this one.
+  - { code: "91", description: Waiting for a late connection, party: RU, weight: 0, median_minutes: 0 }
+
+fleet:
+  wagons: 1500
+  first_release_hours: 40 # wagons enter the network one by one over this time
+  train_capacity: 40

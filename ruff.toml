@@ -8,8 +8,8 @@ src = ["airflow/src", "airflow/tests", "e2e", "scripts"]
 select = ["AIR", "B", "C4", "DTZ", "E", "F", "I", "N", "PT", "PTH", "RUF", "S", "SIM", "UP", "W"]
 
 [lint.per-file-ignores]
-# Tests assert, and their passwords are fake.
-"{airflow/tests,e2e}/**" = ["S101", "S105", "S106"]
+# Tests assert, their passwords are fake, and FTP is one of the things they test.
+"{airflow/tests,e2e}/**" = ["S101", "S105", "S106", "S321"]
 # Standard library unittest on purpose, so that nothing needs installing on the host.
 "scripts/test_*.py" = ["PT009"]
 # Spikes are assertion scripts that also exercise plain FTP.

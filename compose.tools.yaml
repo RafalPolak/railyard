@@ -21,6 +21,24 @@ services:
       RUFF_CACHE_DIR: /tmp/ruff
     volumes: [".:/repo"]
 
+  # The same, plus a real Postgres for the tests that run SQL.
+  pytest:
+    extends: { service: py }
+    command: ["pytest"]
+    environment:
+      AIRFLOW_CONN_WAREHOUSE: postgresql://test:test@postgres:5432/test
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: postgres:17.12-alpine
+    environment: { POSTGRES_USER: test, POSTGRES_PASSWORD: test }
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test"]
+      start_period: 20s
+      start_interval: 500ms
+
   jvm:
     image: gradle:9.9.4-jdk21-noble
     working_dir: /repo/jvm

@@ -9,6 +9,7 @@ from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.sdk import DAG, Asset
 
 from conftest import DAGS_DIR
+from railyard_airflow import assets
 
 DAG_FILES = sorted(DAGS_DIR.glob("ry*.py"))
 PARSE_BUDGET_S = 0.2
@@ -47,7 +48,7 @@ def test_parse_time(path, dagbag):
 
 
 def test_asset_graph(dagbag):
-    assert integrity.asset_violations(dagbag.dags.values()) == []
+    assert integrity.asset_violations(dagbag.dags.values(), assets.ALL) == []
 
 
 # --- The rules themselves ------------------------------------------------------------------
@@ -120,9 +121,10 @@ def asset_dag(dag_id, consumes=(), produces=()):
 
 def test_asset_rules():
     chain = [asset_dag("a", produces=["x"]), asset_dag("b", ["x"], ["y"]), asset_dag("c", ["y"])]
-    assert integrity.asset_violations(chain) == []
-    assert integrity.asset_violations([asset_dag("a", ["ghost"])]) == [
+    assert integrity.asset_violations(chain, "xy") == []
+    assert integrity.asset_violations(chain, "x") == ["y: not in assets.py"]
+    assert integrity.asset_violations([asset_dag("a", ["ghost"])], ["ghost"]) == [
         "ghost: consumed but never produced"
     ]
     cycle = [asset_dag("a", ["y"], ["x"]), asset_dag("b", ["x"], ["y"])]
-    assert integrity.asset_violations(cycle) == ["asset cycle through: a, b"]
+    assert integrity.asset_violations(cycle, "xy") == ["asset cycle through: a, b"]

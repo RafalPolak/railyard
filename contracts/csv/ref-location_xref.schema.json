@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "What another system calls a location",
+  "type": "object",
+  "x-csv": {
+    "encoding": "UTF-8",
+    "delimiter": ",",
+    "lineEnding": "LF",
+    "columns": [
+      "code_system",
+      "code",
+      "location_id"
+    ]
+  },
+  "properties": {
+    "code_system": {
+      "type": "string",
+      "enum": [
+        "TAF",
+        "TIPLOC",
+        "PARTNER_B"
+      ]
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[A-Z0-9]+$"
+    },
+    "location_id": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    }
+  },
+  "required": [
+    "code_system",
+    "code",
+    "location_id"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,31 @@
+# How often things go wrong. Record faults are per record, file faults per file. A fault that is not
+# listed never happens. Every injected fault is written to the ground truth (faults.csv).
+none: {}
+
+mild:
+  invalid_check_digit: 0.002
+  unknown_location: 0.001
+  duplicate: 0.005
+  late: 0.01
+  out_of_order: 0.01
+  truncated_file: 0.01
+  wrong_encoding: 0.01
+  empty_file: 0.01
+  orphan_marker: 0.02
+  resent_file: 0.02
+  poison_message: 0.002
+  restatement: 0.15
+
+harsh:
+  invalid_check_digit: 0.02
+  unknown_location: 0.01
+  duplicate: 0.05
+  late: 0.08
+  out_of_order: 0.10
+  truncated_file: 0.08
+  wrong_encoding: 0.08
+  empty_file: 0.08
+  orphan_marker: 0.10
+  resent_file: 0.10
+  poison_message: 0.02
+  restatement: 0.40

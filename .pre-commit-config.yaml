@@ -1,5 +1,6 @@
 # Fast checks only. Type checks, Gradle formatting and tests run through `just` and CI.
-exclude: ^jvm/gradlew(\.bat)?$
+# contracts/samples: broken on purpose, byte for byte.
+exclude: ^(jvm/gradlew(\.bat)?|contracts/samples/.*)$
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

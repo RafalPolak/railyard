@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "One delay cause of one train at one location",
+  "type": "object",
+  "x-csv": {
+    "encoding": "UTF-8",
+    "delimiter": ",",
+    "lineEnding": "LF",
+    "columns": [
+      "train_number",
+      "origin_departure_date",
+      "tiploc",
+      "cause_seq",
+      "version",
+      "minutes",
+      "cause_code",
+      "responsible_party",
+      "recorded_at"
+    ]
+  },
+  "properties": {
+    "train_number": {
+      "type": "string",
+      "pattern": "^[0-9]{4,8}$"
+    },
+    "origin_departure_date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "tiploc": {
+      "type": "string",
+      "pattern": "^[A-Z0-9]{3,7}$"
+    },
+    "cause_seq": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "minutes": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "cause_code": {
+      "type": "string",
+      "pattern": "^[1235689][0-9]$"
+    },
+    "responsible_party": {
+      "type": "string",
+      "enum": [
+        "IM",
+        "RU",
+        "EXTERNAL"
+      ]
+    },
+    "recorded_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  },
+  "required": [
+    "train_number",
+    "origin_departure_date",
+    "tiploc",
+    "cause_seq",
+    "version",
+    "minutes",
+    "cause_code",
+    "responsible_party",
+    "recorded_at"
+  ],
+  "additionalProperties": false
+}

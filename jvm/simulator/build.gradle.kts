@@ -1,0 +1,54 @@
+plugins {
+    id("railyard.java-conventions")
+    application
+}
+
+application { mainClass = "io.railyard.sim.Main" }
+
+// The network and the scenarios are configuration that people edit, so they live at the top of the repository.
+tasks.processResources { from(rootProject.file("../sim")) { into("sim") } }
+
+// `installDist` produces a complete Docker build context.
+distributions { main { contents { from("src/main/docker") } } }
+
+dependencies {
+    implementation(project(":domain"))
+    implementation(platform(libs.jackson.bom))
+    implementation(libs.jackson.databind)
+    implementation(libs.jackson.jsr310)
+    implementation(libs.jackson.yaml)
+    implementation(libs.picocli)
+    implementation(libs.slf4j.api)
+    runtimeOnly(libs.slf4j.simple)
+    // One client per kind of remote system
+    implementation(libs.commons.net)
+    implementation(libs.jsch)
+    implementation(libs.kafka.clients)
+    implementation(platform(libs.aws.bom))
+    implementation(libs.aws.s3) {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache-client")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+    }
+    implementation(libs.aws.url.connection)
+
+    testImplementation(testFixtures(project(":contracts")))
+    testRuntimeOnly(project(":contracts"))
+    testImplementation(libs.ftpserver)
+    testImplementation(libs.sshd.sftp)
+}
+
+// The golden scenario: checksums of every generated file. Run it after an intended change (`just golden`).
+val generateGolden = tasks.register<JavaExec>("generateGolden") {
+    val out = layout.buildDirectory.dir("golden")
+    outputs.dir(out)
+    doFirst { delete(out) }
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = application.mainClass
+    args("generate", "--out", out.get().asFile.path)
+}
+
+tasks.register<Copy>("updateGolden") {
+    from(generateGolden) { include("SHA256SUMS", "summary.json") }
+    into(rootProject.file("../data/golden/dst_weekend"))
+}

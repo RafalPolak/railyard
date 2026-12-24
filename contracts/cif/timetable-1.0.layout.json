@@ -1,0 +1,320 @@
+{
+  "title": "CIF-inspired timetable: fixed-width records of 80 characters, ASCII, LF",
+  "recordLength": 80,
+  "records": {
+    "HD": [
+      {
+        "name": "record_type",
+        "start": 1,
+        "length": 2,
+        "pattern": "HD"
+      },
+      {
+        "name": "file_identity",
+        "start": 3,
+        "length": 20,
+        "pattern": "[A-Z.]+ *"
+      },
+      {
+        "name": "extract_date_ddmmyy",
+        "start": 23,
+        "length": 6,
+        "pattern": "[0-9]{6}"
+      },
+      {
+        "name": "extract_time_hhmm",
+        "start": 29,
+        "length": 4,
+        "pattern": "[0-9]{4}"
+      },
+      {
+        "name": "file_ref",
+        "start": 33,
+        "length": 7,
+        "pattern": "[A-Z0-9]{7}"
+      },
+      {
+        "name": "previous_file_ref",
+        "start": 40,
+        "length": 7,
+        "pattern": "[A-Z0-9]{7}| {7}"
+      },
+      {
+        "name": "full_or_update",
+        "start": 47,
+        "length": 1,
+        "pattern": "[FU]"
+      },
+      {
+        "name": "version",
+        "start": 48,
+        "length": 1,
+        "pattern": "A"
+      },
+      {
+        "name": "extract_start_ddmmyy",
+        "start": 49,
+        "length": 6,
+        "pattern": "[0-9]{6}"
+      },
+      {
+        "name": "extract_end_ddmmyy",
+        "start": 55,
+        "length": 6,
+        "pattern": "[0-9]{6}"
+      },
+      {
+        "name": "spare",
+        "start": 61,
+        "length": 20,
+        "pattern": " *"
+      }
+    ],
+    "BS": [
+      {
+        "name": "record_type",
+        "start": 1,
+        "length": 2,
+        "pattern": "BS"
+      },
+      {
+        "name": "transaction",
+        "start": 3,
+        "length": 1,
+        "pattern": "[NDR]"
+      },
+      {
+        "name": "train_uid",
+        "start": 4,
+        "length": 6,
+        "pattern": "[A-Z][0-9]{5}"
+      },
+      {
+        "name": "runs_from_yymmdd",
+        "start": 10,
+        "length": 6,
+        "pattern": "[0-9]{6}"
+      },
+      {
+        "name": "runs_to_yymmdd",
+        "start": 16,
+        "length": 6,
+        "pattern": "[0-9]{6}"
+      },
+      {
+        "name": "days_run",
+        "start": 22,
+        "length": 7,
+        "pattern": "[01]{7}"
+      },
+      {
+        "name": "spare",
+        "start": 29,
+        "length": 1,
+        "pattern": " *"
+      },
+      {
+        "name": "status",
+        "start": 30,
+        "length": 1,
+        "pattern": "F"
+      },
+      {
+        "name": "category",
+        "start": 31,
+        "length": 2,
+        "pattern": "H2"
+      },
+      {
+        "name": "train_number",
+        "start": 33,
+        "length": 8,
+        "pattern": "[0-9]{4,8} *"
+      },
+      {
+        "name": "spare",
+        "start": 41,
+        "length": 39,
+        "pattern": " *"
+      },
+      {
+        "name": "stp_indicator",
+        "start": 80,
+        "length": 1,
+        "pattern": "[PONC]"
+      }
+    ],
+    "BX": [
+      {
+        "name": "record_type",
+        "start": 1,
+        "length": 2,
+        "pattern": "BX"
+      },
+      {
+        "name": "spare",
+        "start": 3,
+        "length": 4,
+        "pattern": " *"
+      },
+      {
+        "name": "spare",
+        "start": 7,
+        "length": 5,
+        "pattern": " *"
+      },
+      {
+        "name": "railway_undertaking",
+        "start": 12,
+        "length": 2,
+        "pattern": "[A-Z]{2}"
+      },
+      {
+        "name": "spare",
+        "start": 14,
+        "length": 67,
+        "pattern": " *"
+      }
+    ],
+    "LO": [
+      {
+        "name": "record_type",
+        "start": 1,
+        "length": 2,
+        "pattern": "LO"
+      },
+      {
+        "name": "tiploc",
+        "start": 3,
+        "length": 8,
+        "pattern": "[A-Z0-9]{3,7} +"
+      },
+      {
+        "name": "departure",
+        "start": 11,
+        "length": 5,
+        "pattern": "[0-2][0-9][0-5][0-9][H ]"
+      },
+      {
+        "name": "spare",
+        "start": 16,
+        "length": 14,
+        "pattern": " *"
+      },
+      {
+        "name": "activity",
+        "start": 30,
+        "length": 12,
+        "pattern": "TB *"
+      },
+      {
+        "name": "spare",
+        "start": 42,
+        "length": 39,
+        "pattern": " *"
+      }
+    ],
+    "LI": [
+      {
+        "name": "record_type",
+        "start": 1,
+        "length": 2,
+        "pattern": "LI"
+      },
+      {
+        "name": "tiploc",
+        "start": 3,
+        "length": 8,
+        "pattern": "[A-Z0-9]{3,7} +"
+      },
+      {
+        "name": "arrival",
+        "start": 11,
+        "length": 5,
+        "pattern": "([0-2][0-9][0-5][0-9][H ]| {5})"
+      },
+      {
+        "name": "departure",
+        "start": 16,
+        "length": 5,
+        "pattern": "([0-2][0-9][0-5][0-9][H ]| {5})"
+      },
+      {
+        "name": "pass",
+        "start": 21,
+        "length": 5,
+        "pattern": "([0-2][0-9][0-5][0-9][H ]| {5})"
+      },
+      {
+        "name": "spare",
+        "start": 26,
+        "length": 17,
+        "pattern": " *"
+      },
+      {
+        "name": "activity",
+        "start": 43,
+        "length": 12,
+        "pattern": "(T )? *"
+      },
+      {
+        "name": "spare",
+        "start": 55,
+        "length": 26,
+        "pattern": " *"
+      }
+    ],
+    "LT": [
+      {
+        "name": "record_type",
+        "start": 1,
+        "length": 2,
+        "pattern": "LT"
+      },
+      {
+        "name": "tiploc",
+        "start": 3,
+        "length": 8,
+        "pattern": "[A-Z0-9]{3,7} +"
+      },
+      {
+        "name": "arrival",
+        "start": 11,
+        "length": 5,
+        "pattern": "[0-2][0-9][0-5][0-9][H ]"
+      },
+      {
+        "name": "spare",
+        "start": 16,
+        "length": 10,
+        "pattern": " *"
+      },
+      {
+        "name": "activity",
+        "start": 26,
+        "length": 12,
+        "pattern": "TF *"
+      },
+      {
+        "name": "spare",
+        "start": 38,
+        "length": 43,
+        "pattern": " *"
+      }
+    ],
+    "ZZ": [
+      {
+        "name": "record_type",
+        "start": 1,
+        "length": 2,
+        "pattern": "ZZ"
+      },
+      {
+        "name": "spare",
+        "start": 3,
+        "length": 78,
+        "pattern": " *"
+      }
+    ]
+  }
+}

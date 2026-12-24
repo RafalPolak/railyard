@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A place where trains stop, pass or are sorted",
+  "type": "object",
+  "x-csv": {
+    "encoding": "UTF-8",
+    "delimiter": ",",
+    "lineEnding": "LF",
+    "columns": [
+      "location_id",
+      "name",
+      "country",
+      "kind",
+      "timezone",
+      "latitude",
+      "longitude",
+      "classification_tracks"
+    ]
+  },
+  "properties": {
+    "location_id": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "country": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "YARD",
+        "TERMINAL",
+        "BORDER",
+        "JUNCTION"
+      ]
+    },
+    "timezone": {
+      "type": "string",
+      "pattern": "^[A-Za-z_]+/[A-Za-z_]+$"
+    },
+    "latitude": {
+      "type": "string",
+      "pattern": "^-?[0-9]{1,2}\\.[0-9]+$"
+    },
+    "longitude": {
+      "type": "string",
+      "pattern": "^-?[0-9]{1,3}\\.[0-9]+$"
+    },
+    "classification_tracks": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]*)?$"
+    }
+  },
+  "required": [
+    "location_id",
+    "name",
+    "country",
+    "kind",
+    "timezone",
+    "latitude",
+    "longitude",
+    "classification_tracks"
+  ],
+  "additionalProperties": false
+}

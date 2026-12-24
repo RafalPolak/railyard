@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A wagon class",
+  "type": "object",
+  "x-csv": {
+    "encoding": "UTF-8",
+    "delimiter": ",",
+    "lineEnding": "LF",
+    "columns": [
+      "type_code",
+      "description",
+      "tare_t",
+      "payload_t",
+      "length_m"
+    ]
+  },
+  "properties": {
+    "type_code": {
+      "type": "string",
+      "pattern": "^[A-Z][a-z]+$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tare_t": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]$"
+    },
+    "payload_t": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]$"
+    },
+    "length_m": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    }
+  },
+  "required": [
+    "type_code",
+    "description",
+    "tare_t",
+    "payload_t",
+    "length_m"
+  ],
+  "additionalProperties": false
+}

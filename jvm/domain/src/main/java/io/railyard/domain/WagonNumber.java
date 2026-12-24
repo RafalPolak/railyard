@@ -27,6 +27,10 @@ public record WagonNumber(String digits) {
         return new WagonNumber(SEPARATORS.matcher(text).replaceAll(""));
     }
 
+    public static Validation<DataError, WagonNumber> validate(String text) {
+        return DataError.check(DataError.Reason.INVALID_WAGON_NUMBER, () -> parse(text));
+    }
+
     /** Luhn: weights 2,1,2,1... from the left, then add the digits of the products. */
     public static int checkDigit(String first11) {
         int sum = 0;

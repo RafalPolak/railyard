@@ -2,25 +2,51 @@
 # The same versions are baked into docker/spark-base.Dockerfile.
 [versions]
 assertj = "3.27.7"
+aws = "2.61.7"
+commons-net = "3.13.0"
+ftpserver = "1.2.1"
+jackson = "2.23.1"
 jacoco = "0.8.16"
 jqwik = "1.10.2"
+jsch = "2.28.10"
+json-schema = "2.0.8"
 junit = "6.1.3"
+kafka = "4.4.0"
 palantir = "2.103.0"
+picocli = "4.7.7"
 scala = "2.13.18"
 scalafmt = "3.11.5"
 scalatest = "3.2.20"
 scalatest-runner = "0.2.0"
 scoverage = "2.5.2"
 scoverage-plugin = "9.1"
+slf4j = "2.0.20"
 spotless = "8.9.0"
+sshd = "2.21.0"
 
 [libraries]
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
+aws-bom = { module = "software.amazon.awssdk:bom", version.ref = "aws" }
+aws-s3 = { module = "software.amazon.awssdk:s3" }
+aws-url-connection = { module = "software.amazon.awssdk:url-connection-client" }
+commons-net = { module = "commons-net:commons-net", version.ref = "commons-net" }
+ftpserver = { module = "org.apache.ftpserver:ftpserver-core", version.ref = "ftpserver" }
+jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
+jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind" }
+jackson-jsr310 = { module = "com.fasterxml.jackson.datatype:jackson-datatype-jsr310" }
+jackson-yaml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml" }
 jqwik = { module = "net.jqwik:jqwik", version.ref = "jqwik" }
+jsch = { module = "com.github.mwiede:jsch", version.ref = "jsch" }
+json-schema = { module = "com.networknt:json-schema-validator", version.ref = "json-schema" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+kafka-clients = { module = "org.apache.kafka:kafka-clients", version.ref = "kafka" }
+picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
 scala-library = { module = "org.scala-lang:scala-library", version.ref = "scala" }
 scalatest = { module = "org.scalatest:scalatest_2.13", version.ref = "scalatest" }
 scalatest-runner = { module = "co.helmethair:scalatest-junit-runner", version.ref = "scalatest-runner" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
+sshd-sftp = { module = "org.apache.sshd:sshd-sftp", version.ref = "sshd" }
 # Gradle plugins, as dependencies of build-logic
 plugin-scoverage = { module = "org.scoverage:gradle-scoverage", version.ref = "scoverage-plugin" }
 plugin-spotless = { module = "com.diffplug.spotless:spotless-plugin-gradle", version.ref = "spotless" }

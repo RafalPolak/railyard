@@ -19,7 +19,8 @@ init:
 
 # Build the runtime images
 build:
-    docker compose build airflow-init
+    {{tools}} run --rm jvm gradle --console=plain :simulator:installDist
+    docker compose build airflow-init simulator
     docker build -t railyard/spark-base:dev -f jvm/docker/spark-base.Dockerfile jvm/docker
 
 # Build the image that tests and linters run in
@@ -33,6 +34,7 @@ up: init build
 # Stop the stack, keep the data
 down:
     {{stack}} --profile e2e down
+    {{tools}} down
 
 # Stop the stack and DELETE all its data
 [confirm("Delete every railyard volume (databases, lake, logs)? [y/N]")]
@@ -51,6 +53,18 @@ logs svc="":
 trigger dag:
     {{stack}} exec airflow-scheduler airflow dags trigger {{dag}}
 
+# Publish a scenario from the command line: just sim --scenario=storm --days=2 (--help lists the options)
+sim *options:
+    {{stack}} run --rm simulator generate {{options}}
+
+# Play a scenario that starts today: just live --speed=60 plays an hour per minute
+live *options:
+    {{stack}} run --rm simulator run {{options}}
+
+# Accept a changed simulator output as the new golden data
+golden:
+    {{tools}} run --rm jvm gradle --console=plain :simulator:updateGolden
+
 # All unit and DAG tests with their coverage gates
 test: test-scripts test-py test-jvm
 
@@ -59,7 +73,7 @@ test-scripts:
 
 # Python tests with the 95 % gate; HTML report in airflow/reports
 test-py: build-test
-    {{tools}} run --rm py pytest --cov --cov-report=term-missing --cov-report=xml:reports/coverage.xml --cov-report=html:reports/html
+    {{tools}} run --rm pytest pytest --cov --cov-report=term-missing --cov-report=xml:reports/coverage.xml --cov-report=html:reports/html
 
 # JVM tests with the 95 % gates; reports in jvm/*/build/reports
 test-jvm:

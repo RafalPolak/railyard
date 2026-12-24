@@ -1,0 +1,57 @@
+"""ry02: keep master data in step with the registry. See docs/dags/ry02_reference_data.md."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pendulum
+from airflow.providers.common.sql.operators.sql import SQLCheckOperator, SQLExecuteQueryOperator
+from airflow.sdk import dag, task
+
+from railyard_airflow import assets, notifiers, reference_data, settings
+
+
+@dag(
+    schedule="@daily",
+    start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
+    catchup=False,
+    max_active_runs=1,
+    dagrun_timeout=timedelta(minutes=30),
+    default_args=settings.DEFAULT_ARGS,
+    tags=["tier:1", "domain:reference"],
+    doc_md=settings.load_doc("ry02_reference_data"),
+    on_failure_callback=notifiers.run_failed(
+        "New reference data was not released. The next run tries again."
+    ),
+)
+def ry02_reference_data():
+    fetch_manifest = task(reference_data.fetch_manifest)
+    detect_changes = task.short_circuit(reference_data.detect_changes)
+
+    @task
+    def load(table: str, changed: dict, dag_run=None) -> int:
+        return reference_data.load(table, changed, dag_run)
+
+    changed = detect_changes(fetch_manifest())
+    # A fixed set of tables, so the fan-out is known when the file is parsed. ry04 maps at runtime.
+    loads = [
+        load.override(task_id=f"load_{table}")(table, changed) for table in reference_data.TABLES
+    ]
+    validate_integrity = SQLCheckOperator(
+        task_id="validate_integrity",
+        conn_id="warehouse",
+        sql="sql/ry02_reference_data/integrity.sql",
+        trigger_rule="none_failed_min_one_success",
+    )
+    mark_loaded = SQLExecuteQueryOperator(
+        task_id="mark_loaded",
+        conn_id="warehouse",
+        sql="sql/ry02_reference_data/mark_loaded.sql",
+        parameters={"dag_id": "{{ dag.dag_id }}", "run_id": "{{ run_id }}"},
+        # Released here and not by the loads: consumers must never see data that failed the check.
+        outlets=list(assets.REFERENCE.values()),
+    )
+    loads >> validate_integrity >> mark_loaded
+
+
+ry02_reference_data()

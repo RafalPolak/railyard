@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Build context: repository root.
 ARG AIRFLOW_VERSION=3.4.1
 ARG PYTHON_VERSION=3.12

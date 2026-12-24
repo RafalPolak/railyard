@@ -1,0 +1,33 @@
+{
+  "scenario" : "dst_weekend",
+  "start_date" : "2026-03-27",
+  "days" : 3,
+  "seed" : 42,
+  "fault_profile" : "mild",
+  "published" : {
+    "ftp_a" : 90,
+    "ftp_b" : 321,
+    "kafka" : 650,
+    "registry" : 6,
+    "sftp" : 15
+  },
+  "truth" : {
+    "trains" : 180,
+    "train_passings" : 645,
+    "delay_incidents" : 70,
+    "wagon_events" : 26396
+  },
+  "faults" : {
+    "DUPLICATE" : 182,
+    "EMPTY_FILE" : 3,
+    "INVALID_CHECK_DIGIT" : 53,
+    "LATE" : 299,
+    "ORPHAN_MARKER" : 4,
+    "OUT_OF_ORDER" : 359,
+    "RESENT_FILE" : 6,
+    "RESTATEMENT" : 9,
+    "TRUNCATED_FILE" : 7,
+    "UNKNOWN_LOCATION" : 30,
+    "WRONG_ENCODING" : 3
+  }
+}

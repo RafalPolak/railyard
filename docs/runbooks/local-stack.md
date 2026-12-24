@@ -26,6 +26,9 @@ Ports listen on 127.0.0.1 only. Change them in `.env`.
 | `kafka` is DOWN | You started without the `streaming` profile. Use `just up`, or set `RAILYARD_STREAMING_ENABLED=false` |
 | Certificate errors (`UnknownIssuer`, `unable to get local issuer certificate`) in uv, git, pip or Gradle | See *Antivirus HTTPS scanning* below |
 | Docker disappears about 5 minutes after Rancher Desktop starts | See *Antivirus HTTPS scanning* below |
+| `ry03` fails: *the simulation failed: …* | The message names the target. Check it with `ry01`, then trigger again. Without the `streaming` profile, remove `kafka` from the targets |
+| `theGoldenScenarioIsStillTheSame` fails | The simulator's output changed. If you meant it: `just golden`, and commit the new checksums |
+| Gradle: `Timeout waiting to lock journal cache` | Another Gradle container is still running. Wait for it, or find it with `docker ps` |
 | SFTP `Server 'sftp' not found in known_hosts` | The `sftp` container has not published its host key yet. Run `docker compose up -d --wait` |
 
 ## Antivirus HTTPS scanning

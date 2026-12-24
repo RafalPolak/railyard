@@ -1,0 +1,153 @@
+package io.railyard.sim.feed;
+
+import io.railyard.domain.TrainUid;
+import io.railyard.domain.WagonEvent;
+import io.railyard.domain.WagonNumber;
+import io.railyard.sim.model.History;
+import io.railyard.sim.model.Network;
+import io.railyard.sim.model.Network.Kind;
+import io.railyard.sim.model.Network.Location;
+import io.railyard.sim.model.World;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/** The right answers, as CSV files. Only end-to-end tests read them; a pipeline that did would be cheating. */
+final class Truth {
+
+    private Truth() {}
+
+    static Map<String, byte[]> files(World world, List<Faults.Injected> faults) {
+        Map<String, Csv> files = new TreeMap<>();
+        files.put("wagon_events.csv", wagonEvents(world));
+        files.put("yard_visits.csv", yardVisits(world));
+        files.put("trains.csv", trains(world.history()));
+        files.put("train_running.csv", trainRunning(world.history()));
+        files.put("delay_incidents.csv", delays(world.history()));
+        Csv injected = new Csv(",", "\n", "fault", "target", "subject");
+        faults.forEach(fault -> injected.row(fault.fault(), fault.target(), fault.subject()));
+        files.put("faults.csv", injected);
+
+        Map<String, byte[]> content = new TreeMap<>();
+        files.forEach((name, csv) -> content.put(name, csv.bytes(StandardCharsets.UTF_8)));
+        return content;
+    }
+
+    private static Csv wagonEvents(World world) {
+        Csv csv = new Csv(",", "\n", "wagon_no", "event_type", "location_id", "event_ts", "train_uid", "track");
+        for (WagonEvent event : world.history().wagonEvents()) {
+            csv.row(
+                    event.wagon().digits(),
+                    event.type(),
+                    world.network().location(event.location()).id(),
+                    event.at(),
+                    event.onTrain().map(TrainUid::toString).orElse(""),
+                    event instanceof WagonEvent.Classified classified ? classified.track() : "");
+        }
+        return csv;
+    }
+
+    /** From arrival to departure. A wagon that is still there at the end has no departure. */
+    private static Csv yardVisits(World world) {
+        final class Visit {
+            private final WagonNumber wagon;
+            private final int yard;
+            private final Instant arrived;
+            private String departed = "";
+            private String dwell = "";
+            private boolean badOrdered;
+
+            private Visit(WagonNumber wagon, int yard, Instant arrived) {
+                this.wagon = wagon;
+                this.yard = yard;
+                this.arrived = arrived;
+            }
+        }
+        Network network = world.network();
+        List<Visit> visits = new ArrayList<>();
+        Map<String, Visit> open = new TreeMap<>();
+        for (WagonEvent event : world.history().wagonEvents()) {
+            Location location = network.location(event.location());
+            if (location.kind() != Kind.YARD) {
+                continue;
+            }
+            String wagon = event.wagon().digits();
+            switch (event.type()) {
+                case ARRIVED -> {
+                    Visit visit = new Visit(event.wagon(), location.id(), event.at());
+                    visits.add(visit);
+                    open.put(wagon, visit);
+                }
+                case BAD_ORDERED -> open.get(wagon).badOrdered = true;
+                case DEPARTED -> {
+                    Visit visit = open.remove(wagon);
+                    visit.departed = event.at().toString();
+                    visit.dwell = Long.toString(
+                            Duration.between(visit.arrived, event.at()).toSeconds());
+                }
+                default -> {
+                    // Neither starts nor ends a visit
+                }
+            }
+        }
+        Csv csv = new Csv(",", "\n", "wagon_no", "location_id", "arrived_at", "departed_at", "dwell_s", "bad_order");
+        visits.forEach(visit -> csv.row(
+                visit.wagon.digits(), visit.yard, visit.arrived, visit.departed, visit.dwell, visit.badOrdered));
+        return csv;
+    }
+
+    private static Csv trains(History history) {
+        Csv csv = new Csv(
+                ",", "\n", "train_uid", "ru_code", "origin_location_id", "terminus_location_id", "planned_departure");
+        history.runs()
+                .forEach(run -> csv.row(
+                        run.uid(),
+                        run.path().ru(),
+                        run.path().origin().id(),
+                        run.path().terminus().id(),
+                        run.originDeparture()));
+        return csv;
+    }
+
+    private static Csv trainRunning(History history) {
+        Csv csv = new Csv(
+                ",", "\n", "train_uid", "stop_seq", "location_id", "event_type", "planned_ts", "actual_ts", "delay_s");
+        history.passings()
+                .forEach(passing -> csv.row(
+                        passing.run().uid(),
+                        passing.stop() + 1,
+                        passing.location().id(),
+                        passing.kind(),
+                        passing.planned(),
+                        passing.actual(),
+                        Duration.between(passing.planned(), passing.actual()).toSeconds()));
+        return csv;
+    }
+
+    private static Csv delays(History history) {
+        Csv csv = new Csv(
+                ",",
+                "\n",
+                "train_uid",
+                "location_id",
+                "cause_seq",
+                "cause_code",
+                "responsible_party",
+                "seconds",
+                "culprit_train_uid");
+        history.incidents()
+                .forEach(incident -> csv.row(
+                        incident.run().uid(),
+                        incident.location().id(),
+                        incident.sequence(),
+                        incident.cause().code(),
+                        incident.cause().party(),
+                        incident.seconds(),
+                        incident.culprit().map(TrainUid::toString).orElse("")));
+        return csv;
+    }
+}

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<WagonMovementMessage xmlns="urn:railyard:taf:wagon-movement:1.0">
+  <MessageHeader>
+    <MessageIdentifier>SAMPLE-1</MessageIdentifier>
+    <MessageDateTime>2026-03-29T04:00:00+02:00</MessageDateTime>
+    <Sender>RA</Sender>
+  </MessageHeader>
+  <WagonMovement>
+    <WagonNumberFreight>218124712173</WagonNumberFreight>
+    <EventType>ARRIVED</EventType>
+    <Location><CountryCodeISO>XA</CountryCodeISO><LocationPrimaryCode>10010</LocationPrimaryCode></Location>
+    <EventDateTime>2026-03-29T01:59:30+01:00</EventDateTime>
+    <OperationalTrainNumber>60100</OperationalTrainNumber>
+    <OriginDepartureDate>2026-03-28</OriginDepartureDate>
+    <ReportedDateTime>2026-03-29T03:02:00+02:00</ReportedDateTime>
+  </WagonMovement>
+  <WagonMovement>
+    <WagonNumberFreight>218124712173</WagonNumberFreight>
+    <EventType>TELEPORTED</EventType>
+    <Location><CountryCodeISO>XA</CountryCodeISO><LocationPrimaryCode>10010</LocationPrimaryCode></Location>
+    <EventDateTime>2026-03-29T03:41:00+02:00</EventDateTime>
+    <ClassificationTrack>7</ClassificationTrack>
+    <ReportedDateTime>2026-03-29T03:44:00+02:00</ReportedDateTime>
+  </WagonMovement>
+</WagonMovementMessage>

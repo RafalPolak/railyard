@@ -1,0 +1,3 @@
+description: The train describer switches to message schema v2 on the second day
+faults: mild
+train_running_v2_from_hour: 30

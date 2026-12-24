@@ -3,3 +3,5 @@
 *.bat text eol=crlf
 *.jar binary
 *.png binary
+# Byte-exact on purpose: other encodings, CRLF, truncated files.
+contracts/samples/** -text

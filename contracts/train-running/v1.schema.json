@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A train passed a timing point (v1)",
+  "$comment": "Unknown properties are allowed: a producer may add fields without a new version.",
+  "type": "object",
+  "properties": {
+    "message_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "train_number": {
+      "type": "string",
+      "pattern": "^[0-9]{4,8}$"
+    },
+    "origin_departure_date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "DEPARTURE",
+        "ARRIVAL",
+        "PASS",
+        "CANCELLED"
+      ]
+    },
+    "reported_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "location": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}[0-9]{5}$"
+    },
+    "event_ts": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  },
+  "required": [
+    "message_id",
+    "train_number",
+    "origin_departure_date",
+    "event_type",
+    "reported_at",
+    "location",
+    "event_ts"
+  ]
+}

@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phase 0 is implemented; what it changed is marked *(Phase 0)* |
+| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 and 1 are implemented; what they changed is marked *(Phase 0)* and *(Phase 1)* |
 | **Date** | 2026-12-18 |
 | **Scope** | Batch and micro-batch data platform for rail freight data (timetables, wagon movements, train running, delays) |
 | **Stack** | Apache Airflow 3.4 · Java 21 · Scala 2.13 / Apache Spark 4.1 · Apache Iceberg · FTP/SFTP · Kafka · PostgreSQL · Docker Compose |
@@ -126,12 +126,14 @@ Real freight movement data is proprietary, so every feed is produced by the **si
 
 All simulated locations, companies and yards are **fictional**, e.g. "Northgate Yard" and "Eastfield Yard".
 
+*(Phase 1)* `contracts/` describes every simulated feed in machine-readable form, with hand-written valid and invalid samples. The fleet master, weather and RINF contracts follow with their sources in Phase 3.
+
 ### 3.3 Domain pitfalls the design and tests target
 
 | # | Pitfall | Handling |
 |---|---|---|
 | P1 | A train crosses midnight (dep 23:50, arr 00:20) | Day offset per stop in the parser; tests at stop level |
-| P2 | DST transitions (non-existent or ambiguous local times) | Store UTC; convert with the location's zone ID; the golden scenario spans 2026-03-29 (EU DST start) on purpose |
+| P2 | DST transitions (non-existent or ambiguous local times) | Store UTC; convert with the location's zone ID; in a timetable only the origin departure is converted, later times are elapsed time from it (ADR-0011, *Phase 1*); the golden scenario spans 2026-03-29 (EU DST start) on purpose |
 | P3 | Half-minute timings (CIF `H` suffix) | Store seconds, never minutes |
 | P4 | STP overlays and cancellations | Resolve the effective schedule per date with precedence C > O/N > P |
 | P5 | Train numbers reused daily | Composite `train_uid` |
@@ -308,12 +310,14 @@ The simulator is the most important testing asset. It is a **seeded discrete-eve
 - **Network** (`sim/network.yaml`): about 15 locations, of which 3 are hump yards, 6 terminals and 2 border points; ~60 freight trains a day; ~1,500 wagons; 3 railway undertakings. All fictional.
 - **Yard process model:** arrival → inspection (log-normal duration) → hump queue (capacity N wagons/hour) → classification track by destination block → assembly onto a scheduled departure → departure. About 0.5 % of wagons go bad-order to the rip track for 1–3 days of repair.
 - **Delays:** primary delays sampled per cause group, multiplied up in bad weather (snow raises infrastructure faults). Knock-on delays propagate when wagons miss their outbound connection.
-- **Outputs:** every feed in §3.2, in every completeness mode, plus **ground truth** (true dwell times, true delay attribution, true wagon itineraries) written to `s3://railyard-truth/`. Pipelines never read it; only E2E tests do.
+- **Outputs:** the reference, timetable, wagon, delay and train running feeds of §3.2, in every completeness mode (the TMS writer comes in Phase 3), plus **ground truth** (true dwell times, true delay attribution, true wagon itineraries) written to `s3://railyard-truth/`. Pipelines never read it; only E2E tests do.
 - **Fault injection** (rates set per profile): invalid check digits, unknown locations, duplicate events, late events (log-normal lag), out-of-order events, truncated files, wrong encoding, empty files, orphan markers, resent identical files, schema v2 drift from day N, delay restatements, a partner outage window.
 - **Modes:**
   - `generate --scenario dst_weekend --start 2026-03-27 --days 3 --seed 42`: batch, used for golden datasets and E2E;
-  - `run --realtime`: daemon that publishes to FTP, SFTP, Kafka and the DB on the wall clock, for demos;
-  - `serve-admin`: a small HTTP admin API used by `ry03_scenario_dispatcher`.
+  - `run --speed 60`: plays a scenario that starts today on the wall clock, or faster, for demos; it ends with the scenario;
+  - `serve`: a small HTTP admin API used by `ry03_scenario_dispatcher`. The caller chooses the request id, so a repeated POST is harmless.
+- **Start:** *(Phase 1)* the world is empty and wagons enter it over the first 40 hours. So every wagon's story is complete, and tests need no exceptions for visits that began before the data.
+- **Broken files are followed by a corrected one** *(Phase 1)*, as a partner would do after a complaint. So the truth stays reachable even with faults.
 - **Independence rule:** the simulator's writers do **not** reuse the parsers' code. Otherwise a shared bug would pass both sides. The simulator's output is validated against the XSD and JSON Schemas in `contracts/`.
 
 ---
@@ -336,6 +340,8 @@ s3://railyard-truth/<scenario>/...                            (simulator ground 
 Buckets are split by access policy: receivers write only to landing, jobs write to the lake, and only the outbound DAG writes to outbound.
 
 ### 6.2 Operational metadata (Postgres schema `ops`, Flyway-managed)
+
+*(Phase 1)* A table is migrated in together with the first DAG that uses it, so no table exists without a writer. So far: `health_check`, `file_registry` and the `ref` schema.
 
 | Table | Purpose |
 |---|---|
@@ -688,33 +694,36 @@ Every DAG follows a common Definition of Done: `doc_md`, unit tests for every ta
 
 #### ry02 — `ry02_reference_data` · Tier 1
 
-**Purpose.** Loads reference master data (locations + code crosswalk, wagon types, railway undertakings, delay cause codes) from FTP `/ref/` into schema `ref`.
+**Purpose.** *(Phase 1: implemented.)* Loads reference master data (locations + code crosswalk, wagon types, railway undertakings, delay cause codes) from FTP `/ref/` into schema `ref`.
 **Schedule.** `@daily` and manual.
 
 ```
-fetch_ref_manifest ──► detect_changes (sha256 vs registry) ──► short_circuit(no change)
+fetch_manifest ──► detect_changes (short_circuit: sha256 vs registry)
    ──► load_<table> × 5 (static fan-out from config: COPY → staging → INSERT … ON CONFLICT, one tx per table)
-   ──► validate_ref_integrity (SQL: every xref maps to a location; codes unique)
+   ──► validate_integrity (SQL: every xref maps to a location; every location has a TAF code)
+   ──► mark_loaded (registry → PARSED)
    ──► outlets: ref.locations, ref.location_xref, ref.wagon_types, ref.railway_undertakings, ref.delay_codes
 ```
 
+*(Phase 1)* `mark_loaded` is a task of its own. If the loads marked the files, a run that failed the integrity check would look like "nothing new" the next day, and the broken data would stay without a sound. Change detection compares with the *latest* file per path, not with all known hashes, so going back to an older version counts as a change.
+
 **Shows.** The first Asset producer; `SQLExecuteQueryOperator` with templated `.sql` files (`template_searchpath`); static fan-out at parse time, set against dynamic mapping in ry04.
 **Patterns.** Idempotent upsert, checksum change detection.
-**Tests.** pydantic row validation; change detection; rendered-SQL snapshots; Testcontainers Postgres check that upserting twice leaves the same state.
+**Tests.** pydantic row validation; change detection; the whole DAG against a real Postgres built from the migrations, including: loading twice leaves the same state.
 
 ---
 
 #### ry03 — `ry03_scenario_dispatcher` · Tier 1
 
-**Purpose.** Drives the simulator for demos and E2E ("dispatch a scenario onto the network").
+**Purpose.** *(Phase 1: implemented.)* Drives the simulator for demos and E2E ("dispatch a scenario onto the network").
 **Schedule.** `None` (manual).
-**Params** (JSON-schema validated UI form): `scenario` ∈ {`normal_week`, `storm`, `partner_outage`, `schema_drift`, `dst_weekend`}, `start_date`, `days` (1–14), `seed`, `fault_profile`, `targets` (multi-select: ftp_a, ftp_b, sftp, kafka, tms).
+**Params** (JSON-schema validated UI form): `scenario` ∈ {`normal_week`, `storm`, `partner_outage`, `schema_drift`, `dst_weekend`}, `start_date`, `days` (1–14), `seed`, `fault_profile`, `targets` (multi-select: registry, ftp_a, ftp_b, sftp, kafka; tms from Phase 3).
 
 ```
 validate_params ──► post_scenario (HttpOperator → sim admin API) ──► wait_until_done (HttpSensor, reschedule) ──► report
 ```
 
-**Shows.** Params UI, `HttpOperator` with `response_check`, sensor in reschedule mode, `render_template_as_native_obj`.
+**Shows.** Params UI, `HttpOperator` with `response_check` and `response_filter`, sensor in reschedule mode that hands its result on (`PokeReturnValue`).
 **Tests.** Valid and invalid params against the schema; `response_check` functions; `schedule is None`.
 
 ---
@@ -729,7 +738,7 @@ sources:
   ftp_partner_a:
     protocol: ftp
     conn_id: ftp_partner_a
-    remote_dir: /outbox
+    remote_dir: outbox            # relative to the login directory (Phase 1)
     patterns: ["*.xml"]
     completeness: { strategy: marker, marker_suffix: ".done" }
     schedule: "*/10 * * * *"
@@ -738,7 +747,7 @@ sources:
   ftp_partner_b:
     protocol: ftp
     conn_id: ftp_partner_b
-    remote_dir: /export
+    remote_dir: export
     patterns: ["*.csv"]
     completeness: { strategy: size_stable, interval_s: 30 }
     encoding: ISO-8859-2
@@ -748,7 +757,7 @@ sources:
   sftp_infra_manager:
     protocol: sftp
     conn_id: sftp_infra_manager
-    remote_dir: /outbox
+    remote_dir: outbox
     patterns: ["*.cif", "*.csv"]        # timetables + delay reports
     completeness: { strategy: temp_rename, temp_suffix: ".part" }
     schedule: "0 * * * *"
@@ -1090,7 +1099,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 | Layer | Python (Airflow) | Java | Scala / Spark | When |
 |---|---|---|---|---|
 | **Unit** | pytest; task callables via `.function`; pure `logic/` | JUnit Jupiter + AssertJ + Mockito; **jqwik** property tests | ScalaTest + **ScalaCheck**; shared local SparkSession | every commit (< 3 min) |
-| **Component** | pyftpdlib (in-process FTP), Testcontainers (SFTP, Postgres) for hooks and triggers | Testcontainers (Postgres for Flyway, FTP for simulator writers) | Spark + Iceberg on a Hadoop catalog in a temp dir | every PR |
+| **Component** | A real Postgres next to the test container; pyftpdlib (in-process FTP) for hooks and triggers | In-process FTP, SFTP and S3 servers *(Phase 1)*: the toolchain container has no Docker socket, so no Testcontainers | Spark + Iceberg on a Hadoop catalog in a temp dir | every PR |
 | **DAG integrity** | DagBag + AST rules (§8.5) | — | — | every commit |
 | **Contract** | Job result JSON schema; sources.yaml schema | Simulator output vs XSD / JSON Schema; parsers accept all `contracts/samples` | Job CLI contract (args, exit codes, result line) | every PR |
 | **Integration** | `dag.test()` with real containers for selected DAGs | — | Spark + Iceberg JDBC catalog + SeaweedFS (Testcontainers) | every PR |
@@ -1132,7 +1141,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 
 ### 11.4 Test data
 
-- `data/golden/<scenario>/`: small committed fixtures with expected outputs.
+- `data/golden/<scenario>/`: checksums of every generated file and a summary *(Phase 1)*. The files themselves take seconds to generate. `just golden` accepts an intended change.
 - Larger datasets are generated on demand from a seed and never committed.
 - No real partner data in the repository, ever.
 - Spark test defaults: `local[2]`, `spark.sql.shuffle.partitions=2`, UI disabled, one session per test JVM, a DataFrame equality helper that ignores row order but checks the schema.
@@ -1150,7 +1159,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 
 | Profile | Services | Approx. RAM |
 |---|---|---|
-| *(core, default)* | `airflow-apiserver`, `airflow-scheduler`, `airflow-dag-processor`, `airflow-triggerer`, `airflow-init`¹, `airflow-postgres`, `warehouse-postgres`, `legacy-tms-postgres`, `seaweedfs` (creates its buckets itself), `db-migrate`¹, `ftp`, `sftp`, `wiremock`, `mailpit`, `simulator`, `docker-socket-proxy` | ~2 GB measured, without the simulator |
+| *(core, default)* | `airflow-apiserver`, `airflow-scheduler`, `airflow-dag-processor`, `airflow-triggerer`, `airflow-init`¹, `airflow-postgres`, `warehouse-postgres`, `legacy-tms-postgres`, `seaweedfs` (creates its buckets itself), `db-migrate`¹, `ftp`, `sftp`, `wiremock`, `mailpit`, `simulator`, `docker-socket-proxy` | ~2.3 GB measured |
 | `streaming` | `kafka` (KRaft), `kafka-init`¹ (topics) | +0.4 GB measured |
 | `observability` | `statsd-exporter`, `prometheus`, `grafana` | +0.5 GB |
 | `lineage` | `marquez`, `marquez-db`, `marquez-web` | +1 GB |
@@ -1233,7 +1242,9 @@ railyard/
 | `test`, `test-py`, `test-jvm` | Unit + component tests with coverage gates |
 | `coverage` | Open the merged HTML reports |
 | `lint` / `fmt` | ruff, mypy, spotless (palantir-java-format), scalafmt, scalafix, hadolint, yamllint |
-| `sim scenario=… days=… seed=…` | Generate a scenario onto the sources |
+| `sim --scenario=… --days=… --seed=…` | Publish a scenario to the sources |
+| `live --speed=60` | Play a scenario that starts today |
+| `golden` | Accept a changed simulator output |
 | `trigger dag=…` | Trigger a DAG through the REST API |
 | `e2e` | Full end-to-end suite |
 | `logs svc=…` | Tail service logs |
@@ -1267,12 +1278,12 @@ Vertical slices: every phase ends with something runnable and with all coverage 
 | Phase | Size | Deliverables | Definition of Done |
 |---|---|---|---|
 | **0 Foundations & spikes** ✅ | M | Repo skeleton, tooling, CI with gates, `justfile`, `.env.example`, Compose core, ADRs 0001–0012. **Spike A:** Spark 4 + Iceberg + SeaweedFS + JDBC catalog (write, MERGE, branch, fast-forward). **Spike B:** DockerOperator via socket proxy on the Compose network (logs, XCom last line, exit codes). **Spike C:** FTP passive mode on Docker Desktop/Windows. **Spike D:** Kafka `AssetWatcher` support. **ry01** | `just up` healthy; ry01 green; CI green; version matrix pinned |
-| **1 Domain, contracts, simulator** | M | `domain`, `contracts`, `simulator` (batch, real-time, admin API), golden `dst_weekend` scenario, `db-migrations`. **ry02, ry03** | Simulator output passes contract tests; golden hash stable |
+| **1 Domain, contracts, simulator** ✅ | M | `domain`, `contracts`, `simulator` (batch, real-time, admin API; all five scenarios), golden `dst_weekend` scenario, `db-migrations`. **ry02, ry03** | Simulator output passes contract tests; golden hash stable |
 | **2 Receiving & ingestion** | L | `parsers`, `ingest-cli`, `spark-common` (job framework, IcebergIO, DQ v1), bronze + silver jobs; plugin package (operator, trigger, factory, task-group template, registry hook). **ry04–ry08** | First E2E: landing → silver for the golden scenario |
 | **3 Enrichment & advanced sources** | M | WireMock mappings, TMS seed + change generator, Kafka streaming job. **ry09–ry11** | Backfill of ry09 over the scenario; SCD2 and streaming idempotency tests |
 | **4 Gold & quality** | L | WAP, DQ v2 (invariants), mart export, Grafana dashboards, OpenLineage + Marquez. **ry12, ry13, ry15** | Gold vs ground truth within tolerance; DQ scorecard live |
 | **5 Expert** | L | `planner` (CSA), **ry14, ry16, ry17, ry18**, custom timetable plugin | Reproducible ETA reruns; reprocess + rollback demo; outbound delivered idempotently |
-| **6 Hardening** | M | Scenarios `storm`, `partner_outage`, `schema_drift`; 10× performance run; chaos tests; mutation testing; security scans; runbooks; README walkthrough | All success criteria S1–S6 met |
+| **6 Hardening** | M | End-to-end runs of the scenarios `storm`, `partner_outage`, `schema_drift`; 10× performance run; chaos tests; mutation testing; security scans; runbooks; README walkthrough | All success criteria S1–S6 met |
 
 **Suggested implementation order within each phase:** contract → domain/pure logic (test-first) → job → DAG wiring → E2E assertion → docs.
 

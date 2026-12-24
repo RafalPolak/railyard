@@ -1,5 +1,6 @@
 """Clients for the running stack. Everything goes through public interfaces, as a user would."""
 
+import io
 import os
 import time
 
@@ -29,11 +30,12 @@ class Airflow:
         response.raise_for_status()
         return response.json()
 
-    def run(self, dag_id: str, timeout: int = 120) -> tuple[str, str, dict[str, str]]:
+    def run(
+        self, dag_id: str, timeout: int = 120, **conf: object
+    ) -> tuple[str, str, dict[str, str]]:
         """Trigger the DAG, wait for it, and return (run id, run state, state per task)."""
-        run_id = self.call("POST", f"dags/{dag_id}/dagRuns", json={"logical_date": None})[
-            "dag_run_id"
-        ]
+        order = {"logical_date": None, "conf": conf}
+        run_id = self.call("POST", f"dags/{dag_id}/dagRuns", json=order)["dag_run_id"]
         path = f"dags/{dag_id}/dagRuns/{run_id}"
         deadline = time.monotonic() + timeout
         while (state := self.call("GET", path)["state"]) not in TERMINAL:
@@ -55,6 +57,67 @@ def warehouse():
     with connection.cursor() as cursor:
         yield cursor
     connection.close()
+
+
+class Kafka:
+    """Counts messages by looking at the offsets, without consuming anything."""
+
+    def __init__(self) -> None:
+        from confluent_kafka import Consumer
+
+        self.consumer = Consumer({"bootstrap.servers": "kafka:9092", "group.id": "e2e"})
+
+    def messages(self, topic: str) -> int:
+        from confluent_kafka import TopicPartition
+
+        partitions = self.consumer.list_topics(topic, timeout=10).topics[topic].partitions
+        offsets = [
+            self.consumer.get_watermark_offsets(TopicPartition(topic, p), timeout=10)
+            for p in partitions
+        ]
+        return sum(high for _, high in offsets)
+
+
+@pytest.fixture(scope="session")
+def kafka() -> Kafka:
+    return Kafka()
+
+
+def read_ftp(user: str, password_setting: str, paths: list[str]) -> dict[str, bytes]:
+    from ftplib import FTP
+
+    found = {}
+    with FTP("ftp", user, os.environ[password_setting], timeout=20) as ftp:
+        for path in paths:
+            buffer = io.BytesIO()
+            ftp.retrbinary(f"RETR {path}", buffer.write)
+            found[path] = buffer.getvalue()
+    return found
+
+
+def read_sftp(paths: list[str]) -> dict[str, bytes]:
+    import paramiko
+
+    with paramiko.SSHClient() as ssh:
+        ssh.load_host_keys("/known-hosts/known_hosts")
+        ssh.connect(
+            "sftp", username="infra_manager", password=os.environ["SFTP_INFRA_MANAGER_PASSWORD"]
+        )
+        sftp = ssh.open_sftp()
+        return {path: sftp.open(path).read() for path in paths}
+
+
+def read_s3(bucket: str, keys: list[str]) -> dict[str, bytes]:
+    import boto3
+
+    s3 = boto3.client(
+        "s3",
+        endpoint_url=os.environ["S3_URL"],
+        aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+        aws_secret_access_key=os.environ["S3_SECRET_KEY"],
+        region_name="us-east-1",
+    )
+    return {key: s3.get_object(Bucket=bucket, Key=key)["Body"].read() for key in keys}
 
 
 @pytest.fixture

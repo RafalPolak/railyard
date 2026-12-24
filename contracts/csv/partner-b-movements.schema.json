@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "One wagon movement reported by partner B",
+  "type": "object",
+  "x-csv": {
+    "encoding": "ISO-8859-2",
+    "delimiter": ";",
+    "lineEnding": "CRLF",
+    "columns": [
+      "Nr_wagonu",
+      "Zdarzenie",
+      "Kod_punktu",
+      "Nazwa_punktu",
+      "Czas_zdarzenia",
+      "Nr_pociagu",
+      "Data_odjazdu",
+      "Tor",
+      "Czas_zgloszenia"
+    ]
+  },
+  "properties": {
+    "Nr_wagonu": {
+      "type": "string",
+      "pattern": "^[0-9]{12}$"
+    },
+    "Zdarzenie": {
+      "type": "string",
+      "enum": [
+        "PRZ",
+        "OGL",
+        "USZ",
+        "GOR",
+        "KLA",
+        "ZES",
+        "ODJ",
+        "DOR",
+        "ZWO"
+      ]
+    },
+    "Kod_punktu": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "Nazwa_punktu": {
+      "$comment": "Only letters partner B uses. A UTF-8 file read as ISO-8859-2 decodes without an error, but not into these.",
+      "type": "string",
+      "pattern": "^[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż .-]+$"
+    },
+    "Czas_zdarzenia": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
+    },
+    "Nr_pociagu": {
+      "type": "string",
+      "pattern": "^([0-9]{4,8})?$"
+    },
+    "Data_odjazdu": {
+      "type": "string",
+      "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$"
+    },
+    "Tor": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]*)?$"
+    },
+    "Czas_zgloszenia": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
+    }
+  },
+  "required": [
+    "Nr_wagonu",
+    "Zdarzenie",
+    "Kod_punktu",
+    "Nazwa_punktu",
+    "Czas_zdarzenia",
+    "Nr_pociagu",
+    "Data_odjazdu",
+    "Tor",
+    "Czas_zgloszenia"
+  ],
+  "additionalProperties": false
+}

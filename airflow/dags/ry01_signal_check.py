@@ -5,10 +5,9 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pendulum
-from airflow.providers.smtp.notifications.smtp import SmtpNotifier
 from airflow.sdk import dag, task
 
-from railyard_airflow import settings, signal_check
+from railyard_airflow import notifiers, settings, signal_check
 
 
 @dag(
@@ -21,10 +20,8 @@ from railyard_airflow import settings, signal_check
     tags=["tier:1", "domain:platform"],
     doc_md=settings.load_doc("ry01_signal_check"),
     # The run fails only if the signal box itself breaks. DOWN signals go through send_alert.
-    on_failure_callback=SmtpNotifier(
-        to=settings.alert_email(),
-        subject="[railyard] {{ dag.dag_id }} failed",
-        html_content="Run {{ run_id }} could not complete: the signal box itself is broken.",
+    on_failure_callback=notifiers.run_failed(
+        "The signal box itself is broken, so nobody is watching."
     ),
 )
 def ry01_signal_check():

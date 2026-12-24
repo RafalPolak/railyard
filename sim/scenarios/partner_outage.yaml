@@ -1,0 +1,4 @@
+description: Partner A goes silent for twelve hours, then reports everything at once
+faults: mild
+outages:
+  - { reporter: RA, from_hour: 30, to_hour: 42 }

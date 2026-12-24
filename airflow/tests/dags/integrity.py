@@ -57,8 +57,8 @@ def source_violations(path: Path) -> list[str]:
     return found
 
 
-def asset_violations(dags) -> list[str]:
-    """Every consumed asset has a producer, and assets never form a cycle between DAGs."""
+def asset_violations(dags, registered) -> list[str]:
+    """Assets come from assets.py, have a producer, and never form a cycle between DAGs."""
     producers: dict[str, set[str]] = {}
     consumers: dict[str, set[str]] = {}
     for dag in dags:
@@ -69,6 +69,8 @@ def asset_violations(dags) -> list[str]:
         for key, _ in condition.iter_assets() if condition else ():
             consumers.setdefault(key.name, set()).add(dag.dag_id)
     found = [f"{name}: consumed but never produced" for name in consumers.keys() - producers.keys()]
+    used = producers.keys() | consumers.keys()
+    found += [f"{name}: not in assets.py" for name in sorted(used - set(registered))]
 
     downstream: dict[str, set[str]] = {}
     for name, sources in producers.items():

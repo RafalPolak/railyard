@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A company that runs trains",
+  "type": "object",
+  "x-csv": {
+    "encoding": "UTF-8",
+    "delimiter": ",",
+    "lineEnding": "LF",
+    "columns": [
+      "ru_code",
+      "name",
+      "country"
+    ]
+  },
+  "properties": {
+    "ru_code": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "country": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}$"
+    }
+  },
+  "required": [
+    "ru_code",
+    "name",
+    "country"
+  ],
+  "additionalProperties": false
+}

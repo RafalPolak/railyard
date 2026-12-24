@@ -29,6 +29,7 @@ x-airflow: &airflow
     AIRFLOW_CONN_WAREHOUSE: postgresql://warehouse:${WAREHOUSE_PASSWORD:?}@warehouse-postgres:5432/warehouse?connect_timeout=5
     AIRFLOW_CONN_LEGACY_TMS: postgresql://tms:${LEGACY_TMS_PASSWORD:?}@legacy-tms-postgres:5432/tms?connect_timeout=5
     AIRFLOW_CONN_WEATHER_API: http://wiremock:8080
+    AIRFLOW_CONN_SIM_ADMIN: http://simulator:8080
     AIRFLOW_CONN_OBJECT_STORE: >-
       {"conn_type": "aws", "login": "${S3_ACCESS_KEY:?}", "password": "${S3_SECRET_KEY:?}",
        "extra": {"endpoint_url": "http://seaweedfs:8333", "region_name": "us-east-1",
@@ -259,6 +260,39 @@ services:
       start_period: 20s
       start_interval: 1s
 
+  # Produces every feed. Waits for orders from ry03_scenario_dispatcher, or: just sim --scenario=storm
+  simulator:
+    image: railyard/simulator:dev
+    build: { context: jvm/simulator/build/install/simulator }
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      SIM_FTP_URL: ftp://ftp:21
+      FTP_PARTNER_A_PASSWORD: ${FTP_PARTNER_A_PASSWORD:?}
+      FTP_PARTNER_B_PASSWORD: ${FTP_PARTNER_B_PASSWORD:?}
+      FTP_REGISTRY_PASSWORD: ${FTP_REGISTRY_PASSWORD:?}
+      SIM_SFTP_URL: sftp://sftp:22
+      SIM_SFTP_KNOWN_HOSTS: /known-hosts/known_hosts
+      SFTP_INFRA_MANAGER_PASSWORD: ${SFTP_INFRA_MANAGER_PASSWORD:?}
+      SIM_KAFKA_BOOTSTRAP: kafka:9092
+      SIM_S3_URL: http://seaweedfs:8333
+      SIM_TRUTH_BUCKET: railyard-truth
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+    volumes: ["sftp-known-hosts:/known-hosts:ro"]
+    networks: [platform, sources]
+    depends_on:
+      ftp: { condition: service_healthy }
+      sftp: { condition: service_healthy }
+      seaweedfs: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
   legacy-tms-postgres:
     image: postgres:17.12-alpine
     restart: unless-stopped
@@ -350,7 +384,17 @@ services:
       WAREHOUSE_DSN: postgresql://warehouse:${WAREHOUSE_PASSWORD:?}@warehouse-postgres:5432/warehouse
       MAILPIT_URL: http://mailpit:8025
       WIREMOCK_URL: http://wiremock:8080
-    volumes: ["./e2e:/e2e:ro"]
+      S3_URL: http://seaweedfs:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?}
+      FTP_PARTNER_A_PASSWORD: ${FTP_PARTNER_A_PASSWORD:?}
+      FTP_PARTNER_B_PASSWORD: ${FTP_PARTNER_B_PASSWORD:?}
+      FTP_REGISTRY_PASSWORD: ${FTP_REGISTRY_PASSWORD:?}
+      SFTP_INFRA_MANAGER_PASSWORD: ${SFTP_INFRA_MANAGER_PASSWORD:?}
+    volumes:
+      - ./e2e:/e2e:ro
+      - ./data/golden:/golden:ro
+      - sftp-known-hosts:/known-hosts:ro
     networks: [platform, sources]
 
 networks:

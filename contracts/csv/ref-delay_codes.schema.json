@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A delay cause",
+  "type": "object",
+  "x-csv": {
+    "encoding": "UTF-8",
+    "delimiter": ",",
+    "lineEnding": "LF",
+    "columns": [
+      "cause_code",
+      "cause_group",
+      "description",
+      "responsible_party"
+    ]
+  },
+  "properties": {
+    "cause_code": {
+      "type": "string",
+      "pattern": "^[1235689][0-9]$"
+    },
+    "cause_group": {
+      "type": "string",
+      "enum": [
+        "OPERATIONS",
+        "INFRASTRUCTURE",
+        "ROLLING_STOCK",
+        "EXTERNAL",
+        "SECONDARY"
+      ]
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "responsible_party": {
+      "type": "string",
+      "enum": [
+        "IM",
+        "RU",
+        "EXTERNAL"
+      ]
+    }
+  },
+  "required": [
+    "cause_code",
+    "cause_group",
+    "description",
+    "responsible_party"
+  ],
+  "additionalProperties": false
+}

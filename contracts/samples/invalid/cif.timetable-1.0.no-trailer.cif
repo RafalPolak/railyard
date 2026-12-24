@@ -1,0 +1,7 @@
+HDRAILYARD.IM         2603261700TT00001       FA270326111226                    
+BSNR601002603272612111111111 FH260100                                          P
+BX         RA                                                                   
+LOPRTHVN  2350               TB                                                 
+LIALDRJN            0028H                                                       
+LTNRTHGTY 0050H          TF                                                     
+BSNR601002603282603280000010 FH260100                                          C
