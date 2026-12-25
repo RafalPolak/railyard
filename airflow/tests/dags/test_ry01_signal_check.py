@@ -9,13 +9,6 @@ from railyard_airflow import signal_check
 DAG_ID = "ry01_signal_check"
 
 
-@pytest.fixture(scope="module")
-def metadata_db():
-    from airflow.utils.db import initdb
-
-    initdb()
-
-
 @pytest.fixture
 def run_dag(metadata_db, dagbag, monkeypatch):
     def run(**overrides):

@@ -19,9 +19,11 @@ init:
 
 # Build the runtime images
 build:
-    {{tools}} run --rm jvm gradle --console=plain :simulator:installDist
+    {{tools}} run --rm jvm gradle --console=plain :simulator:installDist :ingest-cli:installDist :spark-jobs:installDist
     docker compose build airflow-init simulator
+    docker build -t railyard/ingest-cli:dev jvm/ingest-cli/build/install/ingest-cli
     docker build -t railyard/spark-base:dev -f jvm/docker/spark-base.Dockerfile jvm/docker
+    docker build -t railyard/spark-jobs:dev jvm/spark-jobs/build/install/spark-jobs
 
 # Build the image that tests and linters run in
 build-test:
@@ -61,6 +63,10 @@ sim *options:
 live *options:
     {{stack}} run --rm simulator run {{options}}
 
+# Query the lake: just sql "SELECT count(*) FROM lake.silver.wagon_event"
+sql query:
+    {{stack}} --profile e2e run --rm --entrypoint bash lake-check /e2e/sql.sh "{{query}}"
+
 # Accept a changed simulator output as the new golden data
 golden:
     {{tools}} run --rm jvm gradle --console=plain :simulator:updateGolden
@@ -82,6 +88,7 @@ test-jvm:
 # End-to-end tests against the running stack
 e2e: build-test
     {{stack}} run --rm e2e
+    {{stack}} run --rm lake-check
 
 # Lint and type-check
 lint: build-test

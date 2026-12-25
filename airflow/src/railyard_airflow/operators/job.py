@@ -1,0 +1,130 @@
+"""Runs our JVM jobs in containers and speaks their contract (ADR-0007)."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from datetime import UTC
+from typing import Any
+
+from airflow.providers.docker.exceptions import (
+    DockerContainerFailedException,
+    DockerContainerFailedSkipException,
+)
+from airflow.providers.docker.operators.docker import DockerOperator
+from airflow.sdk.exceptions import AirflowException, AirflowFailException
+
+from railyard_airflow import settings
+from railyard_airflow.hooks.registry import Registry
+
+NO_NEW_DATA = 10
+#: Exit codes that no retry can help, and what they mean.
+FINAL = {20: "data quality checks failed", 30: "the input breaks its contract"}
+
+
+def last_result(lines: Iterable[Any]) -> dict[str, Any] | None:
+    """The result line. Logs go to the same stream, so it is not always the very last one."""
+    text = "\n".join(line.decode() if isinstance(line, bytes) else str(line) for line in lines)
+    for line in reversed(text.splitlines()):
+        if line.startswith('{"status"'):
+            return dict(json.loads(line))
+    return None
+
+
+def exit_code(error: Exception) -> int:
+    """The Docker provider mentions the code only in its message."""
+    found = re.search(r"'StatusCode': (\d+)", str(error))
+    return int(found.group(1)) if found else 1
+
+
+def job_environment() -> dict[str, str]:
+    """What jobs need to reach the lake, the landing zone and the reference data."""
+    from airflow.sdk import BaseHook
+
+    lake = BaseHook.get_connection("lake_catalog")
+    warehouse = BaseHook.get_connection("warehouse")
+    store = BaseHook.get_connection("object_store")
+    return {
+        "LAKE_CATALOG_URI": f"jdbc:postgresql://{lake.host}:{lake.port}/{lake.schema}",
+        "LAKE_CATALOG_USER": lake.login,
+        "LAKE_CATALOG_PASSWORD": lake.password,
+        "LAKE_WAREHOUSE": settings.lake_warehouse(),
+        "LAKE_S3_ENDPOINT": store.extra_dejson["endpoint_url"],
+        "AWS_ACCESS_KEY_ID": store.login,
+        "AWS_SECRET_ACCESS_KEY": store.password,
+        "AWS_REGION": store.extra_dejson["region_name"],
+        "WAREHOUSE_JDBC_URL": (
+            f"jdbc:postgresql://{warehouse.host}:{warehouse.port}/{warehouse.schema}"
+        ),
+        "WAREHOUSE_USER": warehouse.login,
+        "WAREHOUSE_PASSWORD": warehouse.password,
+    }
+
+
+class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
+    """One job, one container.
+
+    Exit codes decide what Airflow does next: 0 success, 10 skip, 20 and 30 fail for good, anything
+    else is retried. The result line becomes the XCom, and every run is booked in ``ops.job_runs``.
+    """
+
+    template_fields = (*DockerOperator.template_fields, "params_for_job")
+
+    def __init__(
+        self, *, job: str, image_name: str, params_for_job: dict[str, Any], **kwargs: Any
+    ) -> None:
+        defaults = {
+            "docker_url": settings.docker_url(),
+            "network_mode": settings.docker_network(),
+            # Docker would look for the directory on the host, not in the Airflow container.
+            "mount_tmp_dir": False,
+            "auto_remove": "force",
+            "skip_on_exit_code": NO_NEW_DATA,
+            "xcom_all": True,
+            # One XCom per field of the result, so that DAGs can use job.output["affected_dates"].
+            "multiple_outputs": True,
+        }
+        super().__init__(image=settings.job_image(image_name), **(defaults | kwargs))
+        self.job = job
+        self.params_for_job = params_for_job
+
+    def execute(self, context: Any) -> dict[str, Any] | None:
+        ti, dag_run = context["ti"], context["dag_run"]
+        job_run_id = f"{ti.dag_id}/{ti.run_id}/{ti.task_id}/{ti.try_number}"
+        as_of = dag_run.run_after.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.command = [
+            self.job,
+            *("--run-id", job_run_id),
+            *("--as-of", as_of),
+            *("--params", json.dumps(self.params_for_job)),
+        ]
+        # The private environment does not show up in the rendered fields of the UI.
+        self._private_environment = job_environment()
+        try:
+            lines = super().execute(context)
+        except DockerContainerFailedSkipException:
+            Registry().save_job_run(job_run_id, self.job, NO_NEW_DATA, None)
+            raise
+        except DockerContainerFailedException as error:
+            code, result = exit_code(error), last_result(error.logs or [])
+            Registry().save_job_run(job_run_id, self.job, code, result)
+            if code in FINAL:
+                raise AirflowFailException(
+                    f"{self.job}: {FINAL[code]}. {_failures(result)}"
+                ) from error
+            raise AirflowException(f"{self.job} failed with exit code {code}, see above") from error
+        result = last_result(lines or [])
+        if result is None:
+            raise AirflowException(f"{self.job} ended without a result line")
+        Registry().save_job_run(job_run_id, self.job, 0, result)
+        return result
+
+
+def _failures(result: dict[str, Any] | None) -> str:
+    checks = (result or {}).get("dq", {}).get("results", [])
+    return "; ".join(
+        f"{check['dataset']} {check['check']}: {check['observed']}, expected {check['expected']}"
+        for check in checks
+        if not check["passed"]
+    )

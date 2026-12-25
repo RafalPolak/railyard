@@ -1,0 +1,109 @@
+package io.railyard.spark
+
+import java.nio.file.Files
+import java.sql.DriverManager
+import java.time.Instant
+
+import org.apache.spark.sql.DataFrame
+import org.apache.spark.sql.types.StructType
+
+class LakeTableTest extends LakeSuite {
+
+  import spark.implicits._
+
+  private val events = LakeTable(
+    "silver.events",
+    StructType.fromDDL("wagon STRING, at TIMESTAMP, note STRING"),
+    partitioning = Some("days(at)")
+  )
+
+  private def rows(values: (String, String, String)*): DataFrame =
+    values.map { case (wagon, at, note) => (wagon, Instant.parse(at), note) }.toDF("wagon", "at", "note")
+
+  private val friday = "2026-03-27T10:00:00Z"
+  private val saturday = "2026-03-28T10:00:00Z"
+
+  test("inserting the same rows again changes nothing") {
+    val batch = rows(("A", friday, "x"), ("B", friday, null), ("A", friday, "copy in the same batch"))
+    events.insertNew(batch, Seq("wagon", "at"))
+    val once = content("silver.events")
+    events.insertNew(batch, Seq("wagon", "at"))
+    content("silver.events") shouldBe once
+    once should have size 2
+  }
+
+  test("columns are matched by name and extra ones are ignored") {
+    events.insertNew(rows(("A", friday, "x")).selectExpr("note", "at", "wagon", "1 AS extra"), Seq("wagon"))
+    table("silver.events").columns shouldBe Array("wagon", "at", "note")
+    table("silver.events").head().getString(0) shouldBe "A"
+  }
+
+  test("replacing a day leaves the other days alone, even when nothing remains") {
+    events.insertNew(rows(("A", friday, "old"), ("B", saturday, "keep")), Seq("wagon"))
+    val onFriday = $"at" >= "2026-03-27" && $"at" < "2026-03-28"
+    events.replaceWhere(rows(("C", friday, "new")), onFriday)
+    table("silver.events").select("wagon").as[String].collect().toSet shouldBe Set("B", "C")
+    events.replaceWhere(rows(), onFriday)
+    table("silver.events").select("wagon").as[String].collect().toSet shouldBe Set("B")
+  }
+
+  test("reading a table that nobody has written to gives no rows") {
+    events.read(spark).count() shouldBe 0
+  }
+
+  // --- Landing --------------------------------------------------------------------------------
+
+  private val directory = Files.createTempDirectory("landing")
+  private val landing = context().landing
+
+  test("the work list leaves out what validation has refused") {
+    val list = write(
+      directory,
+      "work.json",
+      """{"files": [
+        {"sha256": "aa", "uri": "s3://l/a", "source": "ftp_partner_a", "format": "taf_xml", "schema_version": "1.0"},
+        {"sha256": "bb", "uri": "s3://l/b", "source": "ftp_partner_a", "format": "taf_xml", "schema_version": "1.0",
+         "reason": "TRUNCATED"}]}"""
+    )
+    landing.workList(list) shouldBe Seq(LandedFile("aa", "s3://l/a", "ftp_partner_a", "taf_xml", "1.0"))
+  }
+
+  test("an empty work list means there is nothing to do") {
+    val list = write(directory, "empty.json", """{"files": []}""")
+    an[NoNewData] should be thrownBy landing.workList(list)
+  }
+
+  test("in production files come from S3") {
+    val lake = LakeConfig("jdbc:x", "u", "p", "s3://lake", Some("http://seaweedfs:8333"))
+    Landing.s3(lake) should not be null
+  }
+
+  // --- Reference ------------------------------------------------------------------------------
+
+  test("the crosswalk comes from the warehouse, without retired codes") {
+    val url = "jdbc:h2:mem:warehouse;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=false"
+    val connection = DriverManager.getConnection(url, "sa", "x")
+    try {
+      val statement = connection.createStatement()
+      statement.execute("CREATE SCHEMA ref")
+      statement.execute("CREATE TABLE ref.locations (location_id INT, timezone VARCHAR(40), active BOOLEAN)")
+      statement.execute(
+        "CREATE TABLE ref.location_xref (code_system VARCHAR(20), code VARCHAR(20), location_id INT, active BOOLEAN)"
+      )
+      val env = Map("WAREHOUSE_JDBC_URL" -> url, "WAREHOUSE_USER" -> "sa", "WAREHOUSE_PASSWORD" -> "x")
+      val warehouse = Reference.warehouse(env)
+      (the[IllegalStateException] thrownBy warehouse.crosswalk(spark)).getMessage should include("run ry02")
+
+      statement.execute(
+        "INSERT INTO ref.locations VALUES (1, 'Europe/Warsaw', true), (2, 'Europe/Vilnius', false)"
+      )
+      statement.execute(
+        "INSERT INTO ref.location_xref VALUES " +
+          "('TAF', 'XA10010', 1, true), ('TIPLOC', 'OLD', 1, false), ('TAF', 'XB20010', 2, true)"
+      )
+      val crosswalk = warehouse.crosswalk(spark)
+      crosswalk shouldBe Map(("TAF", "XA10010") -> Place(1, "Europe/Warsaw"))
+      crosswalk.values.head.zoneId.getId shouldBe "Europe/Warsaw"
+    } finally connection.close()
+  }
+}

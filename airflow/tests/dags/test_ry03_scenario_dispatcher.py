@@ -18,13 +18,6 @@ SUMMARY = {
 }
 
 
-@pytest.fixture(scope="module")
-def metadata_db():
-    from airflow.utils.db import initdb
-
-    initdb()
-
-
 @pytest.fixture
 def simulator(monkeypatch):
     """Answers POST /runs with `reply`, and GET /runs/<id> with one of `states` after the other."""

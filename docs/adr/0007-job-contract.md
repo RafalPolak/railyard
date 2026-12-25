@@ -1,6 +1,6 @@
 # 0007. One contract for every JVM job
 
-**Status:** accepted, 2026-12-24. The Airflow side is verified by Spike B; the operator follows in Phase 2.
+**Status:** accepted, 2026-12-24. Implemented in Phase 2 by `RailyardJobOperator`, `ingest-cli` and `JobRunner`.
 
 ## Decision
 Arguments in, one JSON line out (the last line on stdout), and an exit code that says what to do next:
@@ -12,6 +12,15 @@ Arguments in, one JSON line out (the last line on stdout), and an exit code that
 | 20 | Blocking data-quality failure | fail, **no retry** |
 | 30 | Input contract violation | fail, **no retry** |
 | other | Transient or unexpected | retry with backoff |
+
+```
+<image> <job> --run-id dag/run/task/try --as-of 2026-03-30T06:00:00Z --params '{"work": "s3://..."}'
+```
+
+- `--as-of` is the time the run stands for. Jobs use it instead of the clock.
+- Lists of files travel through object storage. A command line and a result line have room for a URI, not for hundreds.
+- The result is the last line that starts with `{"status"`. Logs share the stream, and Spark sometimes has a last word.
+- Every started container is one row in `ops.job_runs`, whatever its exit code.
 
 ## Consequences
 - `DockerOperator` covers 0 and 10 (`skip_on_exit_code`). For 20 and 30 it raises a retryable

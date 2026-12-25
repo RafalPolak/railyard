@@ -18,4 +18,26 @@ REFERENCE: dict[str, Asset] = {
     )
 }
 
-ALL: dict[str, Asset] = {asset.name: asset for asset in REFERENCE.values()}
+#: Files that ry04 has received and nobody has looked at yet.
+INBOX = Asset(name="landing.inbox", uri="s3://railyard-landing/inbox")
+
+#: Classified files, by domain: the classification tracks behind the hump.
+LANDING: dict[str, Asset] = {
+    domain: Asset(name=f"landing.{domain}", uri=f"s3://railyard-landing/{domain}")
+    for domain in ("timetables", "wagon_events", "delay_reports")
+}
+
+#: Conformed tables in the lake. The events carry ``affected_dates`` in their extra.
+SILVER: dict[str, Asset] = {
+    name: Asset(name=f"silver.{name}", uri=f"s3://railyard-lake/warehouse/silver/{table}")
+    for name, table in {
+        "schedule": "schedule",
+        "schedule_effective": "schedule_effective",
+        "wagon_events": "wagon_event",
+        "delay_reports": "delay_report",
+    }.items()
+}
+
+ALL: dict[str, Asset] = {
+    asset.name: asset for asset in (*REFERENCE.values(), INBOX, *LANDING.values(), *SILVER.values())
+}

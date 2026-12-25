@@ -1,17 +1,20 @@
+import json
 import time
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import integrity
 import pendulum
 import pytest
 from airflow.providers.standard.operators.empty import EmptyOperator
-from airflow.sdk import DAG, Asset
+from airflow.sdk import DAG, Asset, AssetAll
 
-from conftest import DAGS_DIR
 from railyard_airflow import assets
 
+DAGS_DIR = Path(__file__).parents[2] / "dags"
 DAG_FILES = sorted(DAGS_DIR.glob("ry*.py"))
+POOLS = DAGS_DIR.parents[1] / "infra/airflow/pools.json"
 PARSE_BUDGET_S = 0.2
 
 
@@ -21,7 +24,8 @@ def test_all_dags_import(dagbag):
 
 
 def test_every_dag_follows_the_rules(dagbag):
-    found = {dag_id: integrity.dag_violations(dag) for dag_id, dag in dagbag.dags.items()}
+    pools = {"default_pool", *json.loads(POOLS.read_text())}
+    found = {dag_id: integrity.dag_violations(dag, pools) for dag_id, dag in dagbag.dags.items()}
     assert {dag_id: v for dag_id, v in found.items() if v} == {}
 
 
@@ -56,7 +60,7 @@ def test_asset_graph(dagbag):
 
 def test_dag_rules_catch_a_bad_dag():
     with DAG("bad", schedule=None, catchup=True) as bad:
-        EmptyOperator(task_id="t", owner="airflow", retries=0)
+        EmptyOperator(task_id="t", owner="airflow", retries=0, pool="puddle")
     assert set(integrity.dag_violations(bad)) == {
         "needs a tier:1..4 tag",
         "needs a domain:* tag",
@@ -64,6 +68,7 @@ def test_dag_rules_catch_a_bad_dag():
         "needs a static start_date",
         "catchup is only for allow-listed interval DAGs",
         "t: needs an owner",
+        "t: pool puddle is not in pools.json",
         "t: needs retries >= 1",
         "t: needs an execution_timeout",
     }
@@ -108,10 +113,7 @@ def test_source_rules_require_max_active_runs(tmp_path):
 
 
 def asset_dag(dag_id, consumes=(), produces=()):
-    condition = None
-    if consumes:
-        names = [SimpleNamespace(name=name) for name in consumes]
-        condition = SimpleNamespace(iter_assets=lambda: [(key, None) for key in names])
+    condition = AssetAll(*map(Asset, consumes)) if consumes else None
     return SimpleNamespace(
         dag_id=dag_id,
         timetable=SimpleNamespace(asset_condition=condition),

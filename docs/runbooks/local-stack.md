@@ -27,6 +27,11 @@ Ports listen on 127.0.0.1 only. Change them in `.env`.
 | Certificate errors (`UnknownIssuer`, `unable to get local issuer certificate`) in uv, git, pip or Gradle | See *Antivirus HTTPS scanning* below |
 | Docker disappears about 5 minutes after Rancher Desktop starts | See *Antivirus HTTPS scanning* below |
 | `ry03` fails: *the simulation failed: …* | The message names the target. Check it with `ry01`, then trigger again. Without the `streaming` profile, remove `kafka` from the targets |
+| Files stay `RECEIVED` or `CLASSIFIED` in `ops.file_registry` | The DAG that should take them has failed. Fix the cause and trigger it: `ry05` for `RECEIVED`, `ry06` to `ry08` for `CLASSIFIED`. Nothing is lost and nothing is loaded twice |
+| A Spark task fails with *there are no locations yet* | Trigger `ry02_reference_data` first |
+| A `dq` task is red | `SELECT * FROM ops.dq_results WHERE NOT passed ORDER BY checked_at DESC`. The data is in silver, but consumers were not told |
+| A job fails with exit code 137 | The container ran out of memory: raise `mem_limit` in `task_groups/ingest.py`, or give WSL more memory |
+| `lake-check` fails on a stack you have played with | It expects only the golden scenario for its days. `just reset` (**deletes all data**), `just up`, `just e2e` |
 | `theGoldenScenarioIsStillTheSame` fails | The simulator's output changed. If you meant it: `just golden`, and commit the new checksums |
 | Gradle: `Timeout waiting to lock journal cache` | Another Gradle container is still running. Wait for it, or find it with `docker ps` |
 | SFTP `Server 'sftp' not found in known_hosts` | The `sftp` container has not published its host key yet. Run `docker compose up -d --wait` |

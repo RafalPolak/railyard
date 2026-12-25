@@ -13,12 +13,14 @@ final case class LakeConfig(
     s3Endpoint: Option[String]
 ) {
 
+  /** For Iceberg's S3 client. A custom endpoint means an S3 emulator, which has no per-bucket host names. */
+  def s3Properties: Map[String, String] =
+    s3Endpoint.fold(Map.empty[String, String]) { url =>
+      Map("s3.endpoint" -> url, "s3.path-style-access" -> "true")
+    }
+
   def sparkConf: Map[String, String] = {
     val catalog = s"spark.sql.catalog.${LakeConfig.Catalog}"
-    // A custom endpoint means an S3 emulator, which has no per-bucket host names. Real S3 needs neither.
-    val endpoint = s3Endpoint.fold(Map.empty[String, String]) { url =>
-      Map(s"$catalog.s3.endpoint" -> url, s"$catalog.s3.path-style-access" -> "true")
-    }
     Map(
       "spark.sql.session.timeZone" -> "UTC",
       "spark.sql.extensions" -> "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
@@ -30,7 +32,7 @@ final case class LakeConfig(
       s"$catalog.jdbc.schema-version" -> "V1",
       s"$catalog.warehouse" -> warehouse,
       s"$catalog.io-impl" -> "org.apache.iceberg.aws.s3.S3FileIO"
-    ) ++ endpoint
+    ) ++ s3Properties.map { case (key, value) => s"$catalog.$key" -> value }
   }
 
   /** Never let the password reach a log line. */

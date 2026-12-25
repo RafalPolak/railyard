@@ -1,8 +1,10 @@
 """Point Airflow at a throwaway home before anything imports it."""
 
+import json
 import os
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -21,4 +23,67 @@ os.environ |= {
 def dagbag():
     from airflow.dag_processing.dagbag import DagBag
 
-    return DagBag(dag_folder=DAGS_DIR, known_pools={"default_pool"})
+    pools = json.loads((DAGS_DIR.parents[1] / "infra/airflow/pools.json").read_text())
+    return DagBag(dag_folder=DAGS_DIR, known_pools={"default_pool", *pools})
+
+
+@pytest.fixture(scope="session")
+def metadata_db():
+    """Airflow's own database, for tests that run a whole DAG."""
+    from airflow.models.pool import Pool
+    from airflow.utils.db import initdb
+
+    initdb()
+    for name in json.loads((DAGS_DIR.parents[1] / "infra/airflow/pools.json").read_text()):
+        Pool.create_or_update_pool(name, slots=4, description="", include_deferred=False)
+
+
+@pytest.fixture
+def warehouse():
+    """An empty warehouse, built from the real migrations. Yields a function that runs SQL."""
+    from airflow.providers.postgres.hooks.postgres import PostgresHook
+
+    migrations = DAGS_DIR.parents[1] / "jvm/db-migrations/warehouse"
+    connection = PostgresHook(postgres_conn_id="warehouse").get_conn()
+    connection.autocommit = True
+    with connection.cursor() as cursor:
+        cursor.execute("DROP SCHEMA IF EXISTS ops, ref CASCADE; CREATE SCHEMA ops")
+        for path in sorted(migrations.glob("V*.sql"), key=lambda p: int(p.name[1:].split("__")[0])):
+            cursor.execute(path.read_text(encoding="utf-8"))
+
+        def query(sql, parameters=None):
+            cursor.execute(sql, parameters)
+            return cursor.fetchall() if cursor.description else []
+
+        yield query
+    connection.close()
+
+
+class FakeS3:
+    """The five calls of S3Hook that we use, on a dictionary."""
+
+    def __init__(self):
+        self.objects = {}
+
+    def load_file_obj(self, file, key, bucket, replace=False):
+        self.objects[key] = file.read()
+        file.close()
+
+    def load_bytes(self, content, key, bucket, replace=False):
+        self.objects[key] = content
+
+    def load_string(self, text, key, bucket, replace=False):
+        self.objects[key] = text.encode()
+
+    def copy_object(self, source_key, target_key, source_bucket, target_bucket):
+        self.objects[target_key] = self.objects[source_key]
+
+    def read_key(self, key, bucket):
+        return self.objects[key].decode()
+
+
+@pytest.fixture
+def s3():
+    fake = FakeS3()
+    with mock.patch("airflow.providers.amazon.aws.hooks.s3.S3Hook", return_value=fake):
+        yield fake

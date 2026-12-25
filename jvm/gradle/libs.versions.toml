@@ -5,6 +5,8 @@ assertj = "3.27.7"
 aws = "2.61.7"
 commons-net = "3.13.0"
 ftpserver = "1.2.1"
+h2 = "2.4.240"
+iceberg = "1.12.0"
 jackson = "2.23.1"
 jacoco = "0.8.16"
 jqwik = "1.10.2"
@@ -18,9 +20,14 @@ scala = "2.13.18"
 scalafmt = "3.11.5"
 scalatest = "3.2.20"
 scalatest-runner = "0.2.0"
+scalacheck = "1.18.1"
+scalatestplus = "3.2.19.0"
 scoverage = "2.5.2"
 scoverage-plugin = "9.1"
 slf4j = "2.0.20"
+spark = "4.1.4"
+# The version inside the Spark image, not our choice
+spark-jackson = "2.21.2"
 spotless = "8.9.0"
 sshd = "2.21.0"
 
@@ -31,6 +38,8 @@ aws-s3 = { module = "software.amazon.awssdk:s3" }
 aws-url-connection = { module = "software.amazon.awssdk:url-connection-client" }
 commons-net = { module = "commons-net:commons-net", version.ref = "commons-net" }
 ftpserver = { module = "org.apache.ftpserver:ftpserver-core", version.ref = "ftpserver" }
+h2 = { module = "com.h2database:h2", version.ref = "h2" }
+iceberg-spark = { module = "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13", version.ref = "iceberg" }
 jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind" }
 jackson-jsr310 = { module = "com.fasterxml.jackson.datatype:jackson-datatype-jsr310" }
@@ -44,8 +53,12 @@ picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
 scala-library = { module = "org.scala-lang:scala-library", version.ref = "scala" }
 scalatest = { module = "org.scalatest:scalatest_2.13", version.ref = "scalatest" }
 scalatest-runner = { module = "co.helmethair:scalatest-junit-runner", version.ref = "scalatest-runner" }
+scalacheck = { module = "org.scalacheck:scalacheck_2.13", version.ref = "scalacheck" }
+scalatestplus-scalacheck = { module = "org.scalatestplus:scalacheck-1-18_2.13", version.ref = "scalatestplus" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
+spark-jackson-yaml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml", version.ref = "spark-jackson" }
+spark-sql = { module = "org.apache.spark:spark-sql_2.13", version.ref = "spark" }
 sshd-sftp = { module = "org.apache.sshd:sshd-sftp", version.ref = "sshd" }
 # Gradle plugins, as dependencies of build-logic
 plugin-scoverage = { module = "org.scoverage:gradle-scoverage", version.ref = "scoverage-plugin" }

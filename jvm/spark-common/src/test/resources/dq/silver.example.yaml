@@ -1,0 +1,6 @@
+- { name: id_present, type: not_null, column: id, severity: BLOCKING }
+- { name: id_unique, type: unique, columns: [id], severity: BLOCKING }
+- { name: track_exists, type: in_range, column: track, min: 1, max: 40, severity: WARN, tolerance: 0.5 }
+- { name: wagon_shape, type: matches, column: wagon, regex: "^[0-9]{12}$", severity: INFO }
+- { name: known_location, type: references, column: location, table: ref.locations, key: location_id, severity: BLOCKING }
+- { name: in_order, type: holds, condition: "arrived <= departed", severity: BLOCKING }

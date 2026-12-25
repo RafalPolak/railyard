@@ -44,6 +44,30 @@ class Airflow:
         tasks = self.call("GET", f"{path}/taskInstances")["task_instances"]
         return run_id, state, {task["task_id"]: task["state"] for task in tasks}
 
+    def pause(self, dag_id: str, paused: bool) -> None:
+        self.call("PATCH", f"dags/{dag_id}", json={"is_paused": paused})
+
+    def idle(self, dag_ids: list[str]) -> bool:
+        return not any(
+            self.call("GET", f"dags/{dag_id}/dagRuns", params={"state": state})["total_entries"]
+            for dag_id in dag_ids
+            for state in ("running", "queued")
+        )
+
+    def pause_when_idle(self, dag_ids: list[str], timeout: int = 180) -> None:
+        """A paused DAG does not finish its runs either, so wait for the right moment."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if self.idle(dag_ids):
+                for dag_id in dag_ids:
+                    self.pause(dag_id, True)
+                if self.idle(dag_ids):
+                    return
+                for dag_id in dag_ids:  # a run has started in between
+                    self.pause(dag_id, False)
+            assert time.monotonic() < deadline, f"{dag_ids} still busy after {timeout}s"
+            time.sleep(1)
+
 
 @pytest.fixture(scope="session")
 def airflow() -> Airflow:

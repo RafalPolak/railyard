@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 and 1 are implemented; what they changed is marked *(Phase 0)* and *(Phase 1)* |
+| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 to 2 are implemented; what they changed is marked *(Phase 0)*, *(Phase 1)* and *(Phase 2)* |
 | **Date** | 2026-12-18 |
 | **Scope** | Batch and micro-batch data platform for rail freight data (timetables, wagon movements, train running, delays) |
 | **Stack** | Apache Airflow 3.4 · Java 21 · Scala 2.13 / Apache Spark 4.1 · Apache Iceberg · FTP/SFTP · Kafka · PostgreSQL · Docker Compose |
@@ -341,7 +341,9 @@ Buckets are split by access policy: receivers write only to landing, jobs write 
 
 ### 6.2 Operational metadata (Postgres schema `ops`, Flyway-managed)
 
-*(Phase 1)* A table is migrated in together with the first DAG that uses it, so no table exists without a writer. So far: `health_check`, `file_registry` and the `ref` schema.
+*(Phase 1)* A table is migrated in together with the first DAG that uses it, so no table exists without a writer. So far: `health_check`, `file_registry`, `file_receipt`, `quarantine_file`, `job_runs`, `dq_results` and the `ref` schema.
+
+*(Phase 2)* `file_receipt` is new: one row per *delivery*, while `file_registry` has one row per *content*. Without it, a duplicate on a server where we may not move files would be downloaded again every few minutes. The status `DUPLICATE` is gone for the same reason.
 
 | Table | Purpose |
 |---|---|
@@ -367,6 +369,7 @@ Reference master data lives in schema `ref` (locations, crosswalk, wagon types, 
 |---|---|---|
 | `schedule`, `schedule_stop` | `(train_uid, valid_from, stp)` / `+ seq` | CIF transaction types N/D/R applied |
 | `schedule_effective` | `(service_date, train_uid, seq)` | Rolling 14-day horizon, STP resolved, planned times in UTC |
+| `wagon_event_report` *(Phase 2)* | `(source, wagon_no, event_type, location_id, event_ts)` | What each partner said. `wagon_event` is computed from it (ADR-0013) |
 | `wagon_event` | `(wagon_no, event_type, location_id, event_ts)` | Canonical across partners, survivorship-deduped, `days(event_ts)` |
 | `train_running` | `(train_uid, location_id, event_type)` | planned_ts, actual_ts, delay_s |
 | `delay_report` | `(train_uid, location_id, cause_seq, version)` | Bitemporal; `is_latest` |
@@ -468,6 +471,8 @@ Every JVM job, CLI or Spark, follows one contract. That keeps Airflow generic an
   --params         '{"affected_dates":["2026-03-27","2026-03-28"]}'
 ```
 
+*(Phase 2)* `--interval-start` and `--interval-end` come with the first job that needs an interval (ry09). Lists of files do not fit on a command line or in a result line, so jobs read and write them as JSON under `s3://railyard-landing/work/<dag>/<run>/`, and the parameters carry only the URIs.
+
 Credentials arrive as environment variables. The custom operator injects them from Airflow connections at runtime. They are never baked into images and never logged.
 
 **Result:** the last stdout line is one JSON object. DockerOperator pushes it to XCom, and the operator also persists it to `ops.job_runs`.
@@ -490,8 +495,8 @@ Credentials arrive as environment variables. The custom operator injects them fr
 
 ### 7.4 Data-quality framework (in `spark-common`)
 
-- Checks are a Scala ADT: `NotNull`, `Unique(keys)`, `InRange`, `Matches(regex)`, `ReferentialIntegrity(dim)`, `Freshness(maxLag)`, `RowCountAnomaly(lookback, threshold)`, `Conservation(lhs, rhs, tolerance)`, `CustomSql`.
-- Thresholds and severities (`BLOCKING`, `WARN`, `INFO`) live in `config/dq/<dataset>.yaml`, so they can be tuned without a code change.
+- Checks are a Scala ADT: `NotNull`, `Unique(keys)`, `InRange`, `Matches(regex)`, `References(dim)`, `Holds(sql)` *(Phase 2)*; `Freshness(maxLag)`, `RowCountAnomaly(lookback, threshold)`, `Conservation(lhs, rhs, tolerance)` in Phase 4.
+- Thresholds and severities (`BLOCKING`, `WARN`, `INFO`) live in `spark-jobs/src/main/resources/dq/<dataset>.yaml`, so they are tuned without touching code. All rules about single rows are evaluated in one pass over the data.
 - Results go to `audit.dq_results` (Iceberg) and `ops.dq_results` (Postgres) and are summarised in the job result JSON.
 - **Domain invariants** are the most valuable checks:
   - flow conservation per yard and day: `wagons_in = wagons_out + Δ stock`;
@@ -544,7 +549,7 @@ airflow/src/railyard_airflow/
 
 - `docker_url` points at the socket proxy; `network_mode` is the fixed Compose network (`railyard_platform`);
 - `mount_tmp_dir=False` (avoids host-path mounts, which break when Airflow runs in a container);
-- `auto_remove="success"`; memory and CPU limits per job class;
+- `auto_remove="force"`; a memory limit per job class;
 - standard arguments from the data interval; credentials injected from connections and masked;
 - `do_xcom_push=True` for the result line; exit-code mapping as in §7.3;
 - writes to `ops.job_runs`; OpenLineage facets from the declared inputs and outputs.
@@ -557,6 +562,7 @@ airflow/src/railyard_airflow/
 | `sftp_infra_manager` | sftp | `sftp` container |
 | `object_store` | aws (with `endpoint_url` extra) | `seaweedfs:8333` |
 | `warehouse` | postgres | `warehouse-postgres` |
+| `lake_catalog` | postgres | `warehouse-postgres`, database `iceberg_catalog` *(Phase 2)* |
 | `legacy_tms` | postgres | `legacy-tms-postgres` |
 | `kafka_default` | kafka | `kafka:9092` |
 | `weather_api`, `rinf_api` | http | WireMock (offline) or the live API |
@@ -571,7 +577,7 @@ Locally, connections come from `AIRFLOW_CONN_*` variables in a git-ignored `.env
 | `sftp_infra_manager` | 1 | SFTP server |
 | `weather_api` | 2 | API rate limit |
 | `legacy_db` | 1 | Source OLTP system |
-| `spark_jobs` | host cores ÷ 2 | Laptop RAM/CPU: concurrent Spark containers |
+| `spark_jobs` | 2 *(Phase 2)* | Laptop RAM/CPU: concurrent Spark containers |
 | `reprocessing` | 2 | Reprocessing blast radius |
 
 Pools are imported from `pools.json` by `airflow-init`.
@@ -738,7 +744,7 @@ sources:
   ftp_partner_a:
     protocol: ftp
     conn_id: ftp_partner_a
-    remote_dir: outbox            # relative to the login directory (Phase 1)
+    remote_dir: outbox            # relative to the login directory
     patterns: ["*.xml"]
     completeness: { strategy: marker, marker_suffix: ".done" }
     schedule: "*/10 * * * *"
@@ -767,12 +773,13 @@ sources:
 
 ```
 wait_for_files (deferrable: StableRemoteFileTrigger; soft_fail → run skipped when empty)
-  ──► list_new_files (registry filter)
-  ──► transfer.expand(file)   [pool, map_index_template = file name; stream → sha256 → landing + manifest]
-  ──► register_files          [ON CONFLICT(sha256) → DUPLICATE]
-  ──► archive_remote.expand(file)
-  ──► outlet landing.inbox (extra: source, file_ids)
+  ──► list_new_files (short circuit; compares with ops.file_receipt)
+  ──► transfer.expand(batch)  [pool, map_index_template; stream → sha256 → landing + manifest]
+  ──► register_files          [outlet landing.inbox; skipped if everything was a duplicate]
+  ──► archive_remote          [only where we may move files]
 ```
+
+*(Phase 2)* One mapped task takes up to 40 files. With one task per file, starting the tasks took far longer than the transfers. The archive is a folder *inside* the outbox: on an SFTP server the login directory itself is read-only.
 
 **Shows.** DAG factory from YAML; dynamic task mapping; a **custom async trigger** running in the triggerer; pools; `max_active_tis_per_dagrun`; asset events with `extra`.
 **Failure handling.** A disconnect mid-transfer is retried and rewrites the same key. A partial upload is never registered. A resent file becomes `DUPLICATE`.
@@ -787,7 +794,7 @@ wait_for_files (deferrable: StableRemoteFileTrigger; soft_fail → run skipped w
 
 ```
 collect_pending (registry status=RECEIVED; asset events are only a wake-up signal)
-  ──► classify (RailyardJobOperator → ingest-cli classify → per-file {domain, message_type, schema_version})
+  ──► classify (RailyardJobOperator → ingest-cli classify → per-file {domain, format, schema_version})
   ──► route (@task.branch, may pick several) ─┬─► promote_timetables    ──► outlet landing.timetables
                                               ├─► promote_wagon_events  ──► outlet landing.wagon_events
                                               ├─► promote_delay_reports ──► outlet landing.delay_reports
@@ -806,9 +813,9 @@ collect_pending (registry status=RECEIVED; asset events are only a wake-up signa
 **Schedule.** `[landing.timetables]`.
 
 ```
-ingest_pipeline("timetable"):
-  validate (ingest-cli) ──► parse_to_bronze (Spark + Java CifParser) ──► silver_schedule (MERGE; N/D/R; full vs update)
-  ──► resolve_effective (14-day horizon; STP precedence; local → UTC; midnight; DST) ──► dq_effective
+ingest_pipeline("timetables"):          (Phase 2: the same frame in ry06, ry07 and ry08)
+  collect ──► validate (ingest-cli) ──► quarantine_broken ──► parse_to_bronze (Spark + Java CifParser) ──► silver_schedule (MERGE; N/D/R; full vs update)
+  ──► resolve_effective (14-day horizon; STP precedence; local → UTC; midnight; DST) ──► dq ──► mark_parsed
 outlets: silver.schedule, silver.schedule_effective
 ```
 
@@ -824,8 +831,8 @@ outlets: silver.schedule, silver.schedule_effective
 ```
 ingest_pipeline("wagon_events"):
   validate ──► parse_to_bronze (TAF XML via StAX; partner-B CSV in ISO-8859-2)
-  ──► conform (canonical WagonEvent; UIC check digit; location crosswalk; record rejects)
-  ──► silver_merge (survivorship dedup: source priority + ±2 min tolerance; computes affected_dates)
+  ──► silver_merge (one Spark job: conform = UIC check digit, crosswalk, UTC, record rejects;
+                    then survivorship: source priority + ±2 min tolerance; computes affected_dates)
   ──► dq
 outlet: silver.wagon_events (extra: affected_dates)
 ```
@@ -1103,7 +1110,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 | **DAG integrity** | DagBag + AST rules (§8.5) | — | — | every commit |
 | **Contract** | Job result JSON schema; sources.yaml schema | Simulator output vs XSD / JSON Schema; parsers accept all `contracts/samples` | Job CLI contract (args, exit codes, result line) | every PR |
 | **Integration** | `dag.test()` with real containers for selected DAGs | — | Spark + Iceberg JDBC catalog + SeaweedFS (Testcontainers) | every PR |
-| **End-to-end** | `e2e/`: Compose stack → simulator `dst_weekend` scenario (seed 42) → drive DAGs via REST API v2 (backfill + asset cascade) → compare marts with ground truth | | | PR (short) / nightly (full) |
+| **End-to-end** | `e2e/`: Compose stack → simulator `dst_weekend` scenario (seed 42) → drive DAGs via REST API v2 (backfill + asset cascade) → compare with ground truth. *(Phase 2)* `just e2e` drives the DAGs with pytest, then compares silver with the truth in a Spark shell (`lake-check`) | | | PR (short) / nightly (full) |
 | **Non-functional** | Idempotency (run twice), chaos (kill FTP mid-transfer, malformed files), performance (10× volume) | | | nightly |
 
 ### 11.2 Key test suites
@@ -1279,7 +1286,7 @@ Vertical slices: every phase ends with something runnable and with all coverage 
 |---|---|---|---|
 | **0 Foundations & spikes** ✅ | M | Repo skeleton, tooling, CI with gates, `justfile`, `.env.example`, Compose core, ADRs 0001–0012. **Spike A:** Spark 4 + Iceberg + SeaweedFS + JDBC catalog (write, MERGE, branch, fast-forward). **Spike B:** DockerOperator via socket proxy on the Compose network (logs, XCom last line, exit codes). **Spike C:** FTP passive mode on Docker Desktop/Windows. **Spike D:** Kafka `AssetWatcher` support. **ry01** | `just up` healthy; ry01 green; CI green; version matrix pinned |
 | **1 Domain, contracts, simulator** ✅ | M | `domain`, `contracts`, `simulator` (batch, real-time, admin API; all five scenarios), golden `dst_weekend` scenario, `db-migrations`. **ry02, ry03** | Simulator output passes contract tests; golden hash stable |
-| **2 Receiving & ingestion** | L | `parsers`, `ingest-cli`, `spark-common` (job framework, IcebergIO, DQ v1), bronze + silver jobs; plugin package (operator, trigger, factory, task-group template, registry hook). **ry04–ry08** | First E2E: landing → silver for the golden scenario |
+| **2 Receiving & ingestion** ✅ | L | `parsers`, `ingest-cli`, `spark-common` (job framework, IcebergIO, DQ v1), bronze + silver jobs; plugin package (operator, trigger, factory, task-group template, registry hook). **ry04–ry08** | First E2E: landing → silver for the golden scenario |
 | **3 Enrichment & advanced sources** | M | WireMock mappings, TMS seed + change generator, Kafka streaming job. **ry09–ry11** | Backfill of ry09 over the scenario; SCD2 and streaming idempotency tests |
 | **4 Gold & quality** | L | WAP, DQ v2 (invariants), mart export, Grafana dashboards, OpenLineage + Marquez. **ry12, ry13, ry15** | Gold vs ground truth within tolerance; DQ scorecard live |
 | **5 Expert** | L | `planner` (CSA), **ry14, ry16, ry17, ry18**, custom timetable plugin | Reproducible ETA reruns; reprocess + rollback demo; outbound delivered idempotently |

@@ -25,6 +25,24 @@ def alert_email() -> str:
     return os.environ.get("RAILYARD_ALERT_EMAIL", "yardmaster@railyard.test")
 
 
+def docker_url() -> str:
+    return os.environ.get("RAILYARD_DOCKER_URL", "tcp://docker-socket-proxy:2375")
+
+
+def docker_network() -> str:
+    """The Compose network that job containers join. Compose names it after the project."""
+    return os.environ.get("RAILYARD_DOCKER_NETWORK", "railyard_platform")
+
+
+def job_image(name: str) -> str:
+    """A DAG and the jobs it starts are deployed together, so one tag covers all job images."""
+    return f"railyard/{name}:{os.environ.get('RAILYARD_JOB_IMAGE_TAG', 'dev')}"
+
+
+def lake_warehouse() -> str:
+    return os.environ.get("RAILYARD_LAKE_WAREHOUSE", "s3://railyard-lake/warehouse")
+
+
 def load_doc(dag_id: str) -> str:
     """The DAG's page in docs/dags. A missing page is an import error on purpose."""
     docs = Path(os.environ.get("RAILYARD_DOCS_DIR", "/opt/railyard/docs/dags"))

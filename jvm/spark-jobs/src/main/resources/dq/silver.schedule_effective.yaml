@@ -1,0 +1,7 @@
+- { name: stop_is_unique, type: unique, columns: [train_uid, seq], severity: BLOCKING }
+- { name: location_exists, type: references, column: location_id, table: ref.locations, key: location_id, severity: BLOCKING }
+- { name: every_stop_has_a_time, type: holds, severity: BLOCKING, condition: "planned_arrival_ts IS NOT NULL OR planned_departure_ts IS NOT NULL" }
+- { name: departs_after_arrival, type: holds, severity: BLOCKING, condition: "planned_departure_ts >= planned_arrival_ts" }
+# The clock change is the usual suspect when this one fails.
+- { name: leaves_on_its_service_date, type: holds, severity: WARN, condition: "seq > 1 OR abs(datediff(planned_departure_ts, service_date)) <= 1" }
+- { name: runs_for_less_than_two_days, type: holds, severity: WARN, condition: "coalesce(planned_arrival_ts, planned_departure_ts) < service_date + INTERVAL 3 DAYS" }

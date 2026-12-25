@@ -7,4 +7,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "railyard"
 
-include("contracts", "domain", "simulator", "spark-common")
+include("contracts", "domain", "ingest-cli", "parsers", "simulator", "spark-common", "spark-jobs")

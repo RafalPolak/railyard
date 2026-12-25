@@ -16,7 +16,7 @@ WALL_CLOCK_OWNERS = {"datetime", "date", "pendulum", "time"}
 METADATA_LOOKUPS = {("Variable", "get"), ("Connection", "get"), ("BaseHook", "get_connection")}
 
 
-def dag_violations(dag) -> list[str]:
+def dag_violations(dag, pools=("default_pool",)) -> list[str]:
     found = []
     tags = set(dag.tags)
     if not any(re.fullmatch(r"tier:[1-4]", tag) for tag in tags):
@@ -34,6 +34,8 @@ def dag_violations(dag) -> list[str]:
             found.append(f"{task.task_id}: needs an owner")
         if task.retries < 1:
             found.append(f"{task.task_id}: needs retries >= 1")
+        if task.pool not in pools:
+            found.append(f"{task.task_id}: pool {task.pool} is not in pools.json")
         if task.execution_timeout is None:
             found.append(f"{task.task_id}: needs an execution_timeout")
     return found
@@ -57,6 +59,15 @@ def source_violations(path: Path) -> list[str]:
     return found
 
 
+def consumed_assets(condition) -> set[str]:
+    """The names in an asset expression such as ``a & (b | c)``."""
+    if condition is None:
+        return set()
+    if hasattr(condition, "objects"):
+        return set().union(*map(consumed_assets, condition.objects))
+    return {condition.name}
+
+
 def asset_violations(dags, registered) -> list[str]:
     """Assets come from assets.py, have a producer, and never form a cycle between DAGs."""
     producers: dict[str, set[str]] = {}
@@ -65,9 +76,8 @@ def asset_violations(dags, registered) -> list[str]:
         for task in dag.tasks:
             for outlet in task.outlets:
                 producers.setdefault(outlet.name, set()).add(dag.dag_id)
-        condition = getattr(dag.timetable, "asset_condition", None)
-        for key, _ in condition.iter_assets() if condition else ():
-            consumers.setdefault(key.name, set()).add(dag.dag_id)
+        for name in consumed_assets(getattr(dag.timetable, "asset_condition", None)):
+            consumers.setdefault(name, set()).add(dag.dag_id)
     found = [f"{name}: consumed but never produced" for name in consumers.keys() - producers.keys()]
     used = producers.keys() | consumers.keys()
     found += [f"{name}: not in assets.py" for name in sorted(used - set(registered))]

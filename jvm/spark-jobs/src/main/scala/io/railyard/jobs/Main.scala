@@ -1,0 +1,13 @@
+package io.railyard.jobs
+
+import io.railyard.spark.{JobRunner, SparkJob}
+
+/** Entry point of the job image. */
+object Main {
+
+  val jobs: Seq[SparkJob] =
+    Seq(BronzeLoad, TimetableSilver, ScheduleEffective, WagonEventsSilver, DelayReportsSilver, DqAudit)
+
+  def main(args: Array[String]): Unit =
+    sys.exit(new JobRunner(jobs, JobRunner.lakeContext).run(args.toSeq, sys.env, System.out))
+}

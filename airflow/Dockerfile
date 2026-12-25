@@ -17,6 +17,7 @@ COPY --chown=airflow:root airflow/src /opt/railyard/src
 RUN uv pip install --no-cache --no-deps --editable /opt/railyard
 
 COPY --chown=airflow:root docs/dags /opt/railyard/docs/dags
+COPY --chown=airflow:root infra/airflow/pools.json /opt/railyard/pools.json
 COPY --chown=airflow:root airflow/dags /opt/airflow/dags
 
 # Airflow does not run on Windows, so tests, mypy and coverage always run in this image.

@@ -1,0 +1,40 @@
+package io.railyard.spark
+
+import java.time.Instant
+import scala.util.Try
+
+import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
+
+/** What Airflow tells a job (ADR-0007).
+  *
+  * @param asOf
+  *   the time the run stands for. Jobs use it instead of the clock, so that a rerun writes the same rows
+  */
+final case class JobArgs(job: String, runId: String, asOf: Instant, params: JsonNode) {
+
+  /** A parameter the job cannot do without. */
+  def required(name: String): String =
+    Option(params.get(name))
+      .map(_.asText)
+      .getOrElse(throw new IllegalArgumentException(s"parameter $name is missing"))
+}
+
+object JobArgs {
+
+  private val Options = List("--run-id", "--as-of", "--params")
+
+  def parse(args: Seq[String]): Either[String, JobArgs] =
+    args.toList match {
+      case job :: options if !job.startsWith("-") =>
+        val values = options.grouped(2).collect { case List(name, value) => name -> value }.toMap
+        val problems = Options.filterNot(values.contains).map(name => s"$name is missing") ++
+          values.keySet.diff(Options.toSet).map(name => s"$name is unknown") ++
+          (if (options.size % 2 == 1) List(s"${options.last} has no value") else Nil)
+        for {
+          _ <- Either.cond(problems.isEmpty, (), problems.mkString(", "))
+          asOf <- Try(Instant.parse(values("--as-of"))).toEither.left.map(_.getMessage)
+          params <- Try(new ObjectMapper().readTree(values("--params"))).toEither.left.map(_.getMessage)
+        } yield JobArgs(job, values("--run-id"), asOf, params)
+      case _ => Left("the first argument is the name of a job")
+    }
+}

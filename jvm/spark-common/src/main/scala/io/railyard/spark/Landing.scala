@@ -1,0 +1,57 @@
+package io.railyard.spark
+
+import java.io.InputStream
+import scala.jdk.CollectionConverters._
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.apache.hadoop.conf.Configuration
+import org.apache.iceberg.CatalogUtil
+import org.apache.iceberg.io.FileIO
+
+/** A file in the landing zone, as listed by the task that collected the work.
+  *
+  * @param source
+  *   the partner's connection, for example `ftp_partner_a`
+  */
+final case class LandedFile(
+    sha256: String,
+    uri: String,
+    source: String,
+    format: String,
+    schemaVersion: String
+)
+
+/** Reads landed files with Iceberg's own S3 client, so jobs need neither Hadoop's S3 support nor a second set
+  * of credentials. Serializable: executors open the files themselves.
+  */
+final class Landing(ioClass: String, properties: Map[String, String]) extends Serializable {
+
+  @transient private lazy val io: FileIO =
+    CatalogUtil.loadFileIO(ioClass, properties.asJava, new Configuration())
+
+  def open(uri: String): InputStream = io.newInputFile(uri).newStream()
+
+  /** The files a job has to work on. Files that were found broken carry a `reason` and are left out. */
+  def workList(uri: String): Seq[LandedFile] = {
+    val stream = open(uri)
+    val list =
+      try new ObjectMapper().readTree(stream)
+      finally stream.close()
+    val files = list.required("files").elements().asScala.filterNot(_.has("reason")).toSeq
+    if (files.isEmpty) throw new NoNewData(s"no files in $uri")
+    files.map { file =>
+      LandedFile(
+        sha256 = file.required("sha256").asText,
+        uri = file.required("uri").asText,
+        source = file.required("source").asText,
+        format = file.required("format").asText,
+        schemaVersion = file.required("schema_version").asText
+      )
+    }
+  }
+}
+
+object Landing {
+
+  def s3(lake: LakeConfig): Landing = new Landing("org.apache.iceberg.aws.s3.S3FileIO", lake.s3Properties)
+}

@@ -13,8 +13,9 @@ distributions { main { contents { from("src/main/docker") } } }
 
 dependencies {
     implementation(project(":domain"))
-    implementation(platform(libs.jackson.bom))
-    implementation(libs.jackson.databind)
+    // DispatchRequest carries Jackson annotations, so whoever uses it needs them
+    api(platform(libs.jackson.bom))
+    api(libs.jackson.databind)
     implementation(libs.jackson.jsr310)
     implementation(libs.jackson.yaml)
     implementation(libs.picocli)

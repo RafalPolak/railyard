@@ -1,0 +1,29 @@
+# The remote servers that ry04 receives files from: one DAG each. Paths are relative to the login directory.
+#
+# completeness: how the producer shows that an upload has finished
+#   marker       X is complete when X.done exists
+#   temp_rename  uploads are called X.part until they are complete
+#   size_stable  nothing changed between two looks, interval_s apart
+# post_action: archive (move to <remote_dir>/archive/YYYY/MM/DD) or none (we have no right to move files)
+sources:
+  ftp_partner_a:
+    protocol: ftp
+    remote_dir: outbox
+    patterns: ["*.xml"]
+    completeness: { strategy: marker, suffix: ".done" }
+    schedule: "*/10 * * * *"
+    post_action: archive
+  ftp_partner_b:
+    protocol: ftp
+    remote_dir: export
+    patterns: ["*.csv"]
+    completeness: { strategy: size_stable, interval_s: 10 }
+    schedule: "*/15 * * * *"
+    post_action: none
+  sftp_infra_manager:
+    protocol: sftp
+    remote_dir: outbox
+    patterns: ["*.cif", "*.csv"]
+    completeness: { strategy: temp_rename, suffix: ".part" }
+    schedule: "5 * * * *"
+    post_action: archive

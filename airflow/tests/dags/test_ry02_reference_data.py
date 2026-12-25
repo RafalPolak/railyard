@@ -3,7 +3,6 @@
 import hashlib
 import json
 from ftplib import error_perm
-from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -11,7 +10,6 @@ import pytest
 from railyard_airflow import reference_data
 
 DAG_ID = "ry02_reference_data"
-MIGRATIONS = Path(__file__).parents[3] / "jvm/db-migrations/warehouse"
 
 FILES = {
     "locations": "location_id,name,country,kind,timezone,latitude,longitude,classification_tracks\n"
@@ -25,32 +23,6 @@ FILES = {
     "delay_codes": "cause_code,cause_group,description,responsible_party\n"
     "21,INFRASTRUCTURE,Signalling fault,IM\n",
 }
-
-
-@pytest.fixture(scope="module")
-def metadata_db():
-    from airflow.utils.db import initdb
-
-    initdb()
-
-
-@pytest.fixture
-def warehouse():
-    from airflow.providers.postgres.hooks.postgres import PostgresHook
-
-    connection = PostgresHook(postgres_conn_id="warehouse").get_conn()
-    connection.autocommit = True
-    with connection.cursor() as cursor:
-        cursor.execute("DROP SCHEMA IF EXISTS ops, ref CASCADE; CREATE SCHEMA ops")
-        for path in sorted(MIGRATIONS.glob("V*.sql"), key=lambda p: int(p.name[1:].split("__")[0])):
-            cursor.execute(path.read_text(encoding="utf-8"))
-
-        def query(sql):
-            cursor.execute(sql)
-            return cursor.fetchall()
-
-        yield query
-    connection.close()
 
 
 class Registry:

@@ -1,0 +1,7 @@
+- { name: version_is_unique, type: unique, columns: [train_uid, location_id, cause_seq, version], severity: BLOCKING }
+- { name: location_exists, type: references, column: location_id, table: ref.locations, key: location_id, severity: BLOCKING }
+- { name: cause_exists, type: references, column: cause_code, table: ref.delay_codes, key: cause_code, severity: BLOCKING }
+- { name: minutes_are_plausible, type: in_range, column: minutes, min: 1, max: 1440, severity: WARN }
+- { name: latest_is_not_superseded, type: holds, severity: BLOCKING, condition: "is_latest = (superseded_at IS NULL)" }
+# More than a week later nobody should be arguing any more.
+- { name: recorded_in_time, type: holds, severity: WARN, condition: "recorded_at < service_date + INTERVAL 9 DAYS" }

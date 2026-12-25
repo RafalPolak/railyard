@@ -1,0 +1,8 @@
+- { name: event_is_unique, type: unique, columns: [wagon_no, event_type, location_id, event_ts], severity: BLOCKING }
+- { name: wagon_number_has_12_digits, type: matches, column: wagon_no, regex: "^[0-9]{12}$", severity: BLOCKING }
+- { name: location_exists, type: references, column: location_id, table: ref.locations, key: location_id, severity: BLOCKING }
+- { name: time_is_known, type: not_null, column: event_ts, severity: BLOCKING }
+- { name: train_is_known_when_there_is_one, type: holds, severity: BLOCKING, condition: "event_type NOT IN ('ARRIVED', 'ASSEMBLED', 'DEPARTED') OR train_uid IS NOT NULL" }
+- { name: track_is_known_when_classified, type: holds, severity: WARN, tolerance: 0.01, condition: "event_type <> 'CLASSIFIED' OR track IS NOT NULL" }
+# A partner's clock can be wrong, but rarely by much.
+- { name: not_reported_before_it_happened, type: holds, severity: WARN, tolerance: 0.01, condition: "reported_ts >= event_ts - INTERVAL 5 MINUTES" }
