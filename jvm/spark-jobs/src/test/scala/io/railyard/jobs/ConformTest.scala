@@ -240,7 +240,12 @@ class ConformTest extends JobSuite {
       "fleet-reconcile",
       "train-running-stream",
       "train-running-silver",
-      "dq-audit"
+      "yard-dwell-gold",
+      "otp-gold",
+      "delay-attribution-gold",
+      "dq-audit",
+      "publish",
+      "mart-export"
     )
   }
 }

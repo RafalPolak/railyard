@@ -73,6 +73,34 @@ class LakeTableTest extends LakeSuite {
       Set("A" -> "y", "B" -> "x", "C" -> "y")
   }
 
+  // --- Write-Audit-Publish --------------------------------------------------------------------
+
+  private val onFriday = $"at" >= "2026-03-27" && $"at" < "2026-03-28"
+
+  private def wagons(rows: DataFrame): Set[String] = rows.select("wagon").as[String].collect().toSet
+
+  test("a draft is invisible until it is published") {
+    events.insertNew(rows(("A", friday, "old"), ("B", saturday, "keep")), Seq("wagon"))
+    events.draft("audit_1", rows(("C", friday, "new")), onFriday)
+    wagons(table("silver.events")) shouldBe Set("A", "B")
+    wagons(events.readDraft(spark, "audit_1")) shouldBe Set("B", "C")
+    events.publish(spark, "audit_1") shouldBe true
+    wagons(table("silver.events")) shouldBe Set("B", "C")
+    // A retry of a publication that has worked
+    events.publish(spark, "audit_1") shouldBe false
+    wagons(table("silver.events")) shouldBe Set("B", "C")
+  }
+
+  test("a retry starts its draft again, and drafts of other runs do not disturb") {
+    events.draft("audit_1", rows(("half", friday, "x")), onFriday)
+    events.draft("audit_2", rows(("other", friday, "x")), onFriday)
+    events.draft("audit_1", rows(("whole", friday, "x")), onFriday)
+    wagons(events.readDraft(spark, "audit_1")) shouldBe Set("whole")
+    table("silver.events").count() shouldBe 0
+    events.publish(spark, "audit_1") shouldBe true
+    wagons(table("silver.events")) shouldBe Set("whole")
+  }
+
   test("reading a table that nobody has written to gives no rows") {
     events.read(spark).count() shouldBe 0
   }

@@ -1,0 +1,2 @@
+- { name: route_and_day_are_unique, type: unique, columns: [service_date, ru_code, origin_id, terminus_id], severity: BLOCKING }
+- { name: no_train_is_counted_twice, type: holds, severity: BLOCKING, condition: "ran + cancelled <= planned AND on_time_5 <= on_time_15 AND on_time_15 <= ran" }

@@ -1,0 +1,2 @@
+- { name: adds_up, type: conservation, key: train, sum: seconds, equals: total, within: 60, severity: BLOCKING }
+- { name: one_primary, type: unique, columns: [train], where: "seconds > 60", severity: WARN }

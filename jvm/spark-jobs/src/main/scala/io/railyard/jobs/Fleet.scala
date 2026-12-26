@@ -4,7 +4,7 @@ import java.time.{Duration, Instant}
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
-import io.railyard.spark.{JobContext, JobResult, NoNewData, SparkJob}
+import io.railyard.spark.{JobContext, JobResult, Lineage, NoNewData, SparkJob}
 import org.apache.spark.sql.{Column, DataFrame}
 import org.apache.spark.sql.expressions.Window
 import org.apache.spark.sql.functions._
@@ -38,11 +38,15 @@ private[jobs] object FleetDatabase {
   def changes(context: JobContext, table: String, after: Option[Instant]): DataFrame = {
     val since = after.fold("")(time => s"WHERE updated_at > TIMESTAMP WITH TIME ZONE '${sqlTime(time)}'")
     val columns = (Nothing ++ Tables(table)).map { case (name, expression) => s"$expression AS $name" }
+    Lineage.reads("tms", table)
     query(context, s"SELECT * FROM tms.$table $since")
       .selectExpr(Seq("wagon_no", "updated_at", s"'$table' AS source_table") ++ columns: _*)
   }
 
-  def wagonNumbers(context: JobContext): DataFrame = query(context, s"SELECT wagon_no FROM tms.$Wagon")
+  def wagonNumbers(context: JobContext): DataFrame = {
+    Lineage.reads("tms", Wagon)
+    query(context, s"SELECT wagon_no FROM tms.$Wagon")
+  }
 
   private def sqlTime(time: Instant): String = time.toString.replace('T', ' ').replace("Z", "+00")
 

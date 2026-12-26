@@ -22,3 +22,9 @@ services:
       - "127.0.0.1:30000-30009:30000-30009"
   sftp:
     ports: ["127.0.0.1:${SFTP_PORT:-2222}:22"]
+  grafana:
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+  prometheus:
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+  marquez-web:
+    ports: ["127.0.0.1:${MARQUEZ_PORT:-3001}:3000"]

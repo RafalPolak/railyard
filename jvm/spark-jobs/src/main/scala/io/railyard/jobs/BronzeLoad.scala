@@ -6,7 +6,7 @@ import scala.jdk.OptionConverters._
 import scala.reflect.runtime.universe.TypeTag
 
 import io.railyard.parsers.{DelayReport, EventTime, Format, ParseResult, TimetableRecord, WagonMovement}
-import io.railyard.spark.{JobContext, JobResult, LandedFile, Landing, SparkJob}
+import io.railyard.spark.{JobContext, JobResult, LandedFile, Landing, Lineage, SparkJob}
 import org.apache.spark.TaskContext
 import org.apache.spark.sql.{Dataset, SparkSession}
 
@@ -21,7 +21,9 @@ object BronzeLoad extends SparkJob {
   override def run(context: JobContext): JobResult = {
     val files = context.landing.workList(context.args.required("work"))
     val load = new Load(context.spark, context.landing, files, context.args.asOf)
-    val (rows, rejects) = context.args.required("domain") match {
+    val domain = context.args.required("domain")
+    Lineage.reads("landing", domain)
+    val (rows, rejects) = domain match {
       case "timetables"    => load.into(Tables.Timetables)(timetable)
       case "wagon_events"  => load.into(Tables.WagonEvents)(wagonMovement)
       case "delay_reports" => load.into(Tables.DelayReports)(delayReport)

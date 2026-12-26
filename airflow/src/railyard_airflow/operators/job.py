@@ -15,7 +15,7 @@ from airflow.providers.docker.exceptions import (
 from airflow.providers.docker.operators.docker import DockerOperator
 from airflow.sdk.exceptions import AirflowException, AirflowFailException
 
-from railyard_airflow import settings
+from railyard_airflow import lineage, settings
 from railyard_airflow.hooks.registry import Registry
 
 NO_NEW_DATA = 10
@@ -128,14 +128,17 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
         self._private_environment = job_environment()
         if self.source:
             self._private_environment |= source_environment(self.source)
+        lineage.report("START", job_run_id)
         try:
             lines = super().execute(context)
         except DockerContainerFailedSkipException:
             Registry().save_job_run(job_run_id, self.job, NO_NEW_DATA, None)
+            lineage.report("ABORT", job_run_id)
             raise
         except DockerContainerFailedException as error:
             code, result = exit_code(error), last_result(error.logs or [])
             Registry().save_job_run(job_run_id, self.job, code, result)
+            lineage.report("FAIL", job_run_id, result)
             if code in FINAL:
                 raise AirflowFailException(
                     f"{self.job}: {FINAL[code]}. {_failures(result)}"
@@ -145,6 +148,12 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
         if result is None:
             raise AirflowException(f"{self.job} ended without a result line")
         Registry().save_job_run(job_run_id, self.job, 0, result)
+        lineage.report("COMPLETE", job_run_id, result)
+        for asset in self.outlets:
+            # Whoever listens to the asset learns which days to compute again.
+            context["outlet_events"][asset].extra = {
+                "affected_dates": result.get("affected_dates", [])
+            }
         return result
 
 

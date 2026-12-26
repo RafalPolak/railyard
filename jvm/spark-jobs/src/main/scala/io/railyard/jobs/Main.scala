@@ -18,7 +18,12 @@ object Main {
       FleetReconcile,
       TrainRunningStream,
       TrainRunningSilver,
-      DqAudit
+      YardGold,
+      OtpGold,
+      DelayCauseGold,
+      DqAudit,
+      Publish,
+      MartExport
     )
 
   def main(args: Array[String]): Unit =

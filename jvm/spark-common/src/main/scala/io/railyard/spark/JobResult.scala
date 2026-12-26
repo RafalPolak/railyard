@@ -3,7 +3,7 @@ package io.railyard.spark
 import java.time.LocalDate
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
-import com.fasterxml.jackson.databind.node.ObjectNode
+import com.fasterxml.jackson.databind.node.{ArrayNode, ObjectNode}
 
 /** What a job reports on its last line. Counts and names only: data stays in the lake.
   *
@@ -27,13 +27,18 @@ final case class JobResult(
 
   def exitCode: Int = if (blockingFailures.isEmpty) ExitCode.Ok else ExitCode.BlockingDataQuality
 
-  def json(job: String, durationMs: Long): String = {
+  /** @param inputs
+    *   the tables that the job has read, see [[Lineage]]
+    */
+  def json(job: String, durationMs: Long, inputs: Seq[String] = Nil, outputs: Seq[String] = Nil): String = {
     val mapper = new ObjectMapper()
     val node: ObjectNode = mapper.createObjectNode()
     node.put("status", status).put("job", job)
     node.put("rows_in", rowsIn).put("rows_out", rowsOut).put("rows_rejected", rowsRejected)
     val dates = node.putArray("affected_dates")
     affectedDates.map(_.toString).distinct.sorted.foreach(date => dates.add(date))
+    val tables = Seq("inputs" -> inputs, "outputs" -> outputs)
+    tables.foreach { case (name, values) => values.foreach(node.withArray[ArrayNode](name).add(_)) }
     if (checks.nonEmpty) {
       val dq = node.putObject("dq")
       dq.put("blocking_failures", blockingFailures.size)

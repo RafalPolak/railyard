@@ -1,16 +1,18 @@
-"""The golden scenario on the real stack: ordered through ry03, received, routed and loaded.
+"""The golden scenario on the real stack: ordered through ry03, received, routed, loaded and judged.
 
-What silver contains is compared with the truth afterwards, by silver_vs_truth.scala.
+What the lake contains is compared with the truth afterwards, by lake_vs_truth.scala.
 """
 
 import csv
 import hashlib
 import io
 import json
+import os
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import psycopg2
 import pytest
 import requests
 
@@ -30,6 +32,7 @@ RECEIVING = [
     f"ry04_receiving__{source}"
     for source in ("ftp_partner_a", "ftp_partner_b", "sftp_infra_manager")
 ]
+DAYS = ["2026-03-27", "2026-03-28", "2026-03-29"]
 SOURCES = {"ftp_a": "ftp_partner_a", "ftp_b": "ftp_partner_b", "sftp": "sftp_infra_manager"}
 
 
@@ -242,9 +245,115 @@ def test_past_weather_is_loaded_with_a_backfill(golden_scenario, airflow, wareho
     assert warehouse.fetchone()[0] >= 3 * 14  # 15 locations, one of which may be missing
 
 
+def test_the_weather_service_knows_about_the_storm(golden_scenario, airflow):
+    """The same place and hour, in the storm and after the next scenario has ended it."""
+
+    def snowfall() -> float:
+        # Eastfield Yard, on the second evening
+        [place] = [row for row in reference("locations") if row["location_id"] == "2"]
+        question = {
+            "latitude": float(place["latitude"]),
+            "longitude": float(place["longitude"]),
+            "start_hour": "2026-03-28T20:00",
+        }
+        url = f"{os.environ['WIREMOCK_URL']}/v1/forecast"
+        return requests.get(url, params=question, timeout=10).json()["hourly"]["snowfall"][0]
+
+    def play(scenario: str) -> None:
+        order = {"scenario": scenario, "targets": ["weather"]}
+        assert airflow.run("ry03_scenario_dispatcher", timeout=300, **order)[1] == "success"
+
+    play("storm")
+    assert snowfall() > 1
+    play("dst_weekend")
+    assert snowfall() == 0
+
+
+def reference(table: str) -> list[dict[str, str]]:
+    path = f"ref/{table}.csv"
+    return list(csv.DictReader(io.StringIO(READERS["registry"]([path])[path].decode())))
+
+
+GOLD = {"ry12_yard_dwell_mart": "export_mart", "ry13_delay_attribution_otp": "export_marts"}
+
+
+@pytest.mark.parametrize("dag_id", GOLD)
+def test_new_data_reaches_the_marts_by_itself(golden_scenario, airflow, dag_id):
+    """Nobody has triggered these runs: the events of the silver tables did."""
+    airflow.wait_until_idle([dag_id])
+    runs = airflow.call(
+        "GET", f"dags/{dag_id}/dagRuns", params={"run_type": "asset_triggered", "state": "success"}
+    )["dag_runs"]
+    states = set()
+    for run in runs:
+        path = f"dags/{dag_id}/dagRuns/{run['dag_run_id']}/taskInstances/{GOLD[dag_id]}"
+        states.add(airflow.call("GET", path)["state"])
+    assert "success" in states
+
+
+def test_the_weekend_in_figures(golden_scenario, airflow, warehouse):
+    """All days once more, now that everything has arrived. The lake check compares them later."""
+    for dag_id in GOLD:
+        run_id, state, tasks = airflow.run(dag_id, timeout=900, dates=DAYS)
+        assert (state, set(tasks.values())) == ("success", {"success"})
+        warehouse.execute(
+            "SELECT dataset, check_name, observed FROM ops.dq_results "
+            "WHERE NOT passed AND job_run_id LIKE %s",
+            (f"{dag_id}/{run_id}/%",),
+        )
+        assert warehouse.fetchall() == []
+    truth = json.loads((GOLDEN / "summary.json").read_text(encoding="utf-8"))["truth"]
+    warehouse.execute(
+        "SELECT sum(planned) FROM mart.train_otp_daily WHERE service_date = ANY(%s::date[])",
+        (DAYS,),
+    )
+    assert warehouse.fetchone() == (truth["trains"],)
+    warehouse.execute(
+        "SELECT count(*), bool_and(stock_start + wagons_in - wagons_out = stock_end) "
+        "FROM mart.yard_dwell_daily WHERE day = ANY(%s::date[])",
+        (DAYS,),
+    )
+    assert warehouse.fetchone() == (9, True)  # three yards, three days
+    warehouse.execute(
+        "SELECT count(*) FROM information_schema.tables WHERE table_name LIKE 'staging%'"
+    )
+    assert warehouse.fetchone() == (0,)
+
+
+def test_the_sentinel_has_an_opinion_on_everything(golden_scenario, airflow, warehouse):
+    run_id, state, tasks = airflow.run("ry15_dq_sentinel")
+    checks = {task: state for task, state in tasks.items() if task.startswith("check_")}
+    assert (state, len(checks), set(checks.values())) == ("success", 5, {"success"})
+    warehouse.execute(
+        "SELECT kind, subject, status FROM mart.dq_scorecard WHERE run_id = %s", (run_id,)
+    )
+    verdicts = {(kind, subject): status for kind, subject, status in warehouse.fetchall()}
+    assert {kind for kind, _ in verdicts} == {
+        "freshness",
+        "volume",
+        "quarantine",
+        "quality",
+        "runs",
+    }
+    assert verdicts["freshness", "gold.yard_dwell"] == "OK"
+    assert verdicts["freshness", "silver.wagon_events"] == "OK"
+    assert verdicts["runs", "all runs"] == "OK"
+    # Three days are no history
+    assert verdicts["volume", "planned trains"] == "UNKNOWN"
+
+
+def test_dashboards_can_read_and_nothing_else(golden_scenario):
+    dsn = os.environ["DASHBOARDS_DSN"]
+    with psycopg2.connect(dsn) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM mart.yard_dwell_daily")
+        assert cursor.fetchone()[0] > 0
+        with pytest.raises(psycopg2.errors.InsufficientPrivilege):
+            cursor.execute("DELETE FROM mart.yard_dwell_daily")
+
+
 def test_nothing_failed_on_the_way(airflow):
     """Also the runs that nobody has asked for, such as those right after the stack has started."""
-    since = datetime.now(UTC) - timedelta(minutes=20)
+    since = datetime.now(UTC) - timedelta(minutes=40)
     failed = airflow.call(
         "GET", "dags/~/dagRuns", params={"state": "failed", "start_date_gte": since.isoformat()}
     )

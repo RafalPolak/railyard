@@ -9,7 +9,7 @@ import scala.util.Try
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import io.railyard.domain.{DataError, LocationCode, TrainUid}
-import io.railyard.spark.{JobContext, JobResult, NoNewData, SparkJob}
+import io.railyard.spark.{JobContext, JobResult, Lineage, NoNewData, SparkJob}
 import org.apache.kafka.clients.admin.{Admin, OffsetSpec}
 import org.apache.kafka.common.TopicPartition
 import org.apache.spark.sql.{Column, DataFrame, SparkSession}
@@ -106,6 +106,7 @@ object TrainRunningStream extends SparkJob {
     val (topicId, ranges) = newMessages(context, topic)
     if (ranges.forall(range => range.from == range.to)) throw new NoNewData(s"no new messages in $topic")
 
+    Lineage.reads("kafka", topic)
     val asOf = context.args.asOf
     val messages = spark.read
       .format("kafka")

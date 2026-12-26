@@ -43,6 +43,11 @@ def lake_warehouse() -> str:
     return os.environ.get("RAILYARD_LAKE_WAREHOUSE", "s3://railyard-lake/warehouse")
 
 
+def lineage_url() -> str:
+    """Where jobs report what they read and write. Empty without the `lineage` profile."""
+    return os.environ.get("RAILYARD_LINEAGE_URL", "")
+
+
 def load_doc(dag_id: str) -> str:
     """The DAG's page in docs/dags. A missing page is an import error on purpose."""
     docs = Path(os.environ.get("RAILYARD_DOCS_DIR", "/opt/railyard/docs/dags"))

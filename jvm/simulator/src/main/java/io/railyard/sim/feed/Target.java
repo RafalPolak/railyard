@@ -15,7 +15,9 @@ public enum Target {
     /** Train running messages. */
     KAFKA,
     /** The operator's legacy fleet database. */
-    TMS;
+    TMS,
+    /** The weather service, a mock that has to be told about bad weather. */
+    WEATHER;
 
     @Override
     public String toString() {

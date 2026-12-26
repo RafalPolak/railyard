@@ -14,8 +14,8 @@ trait JobSuite extends LakeSuite {
     Map(
       "ref.locations" -> feeds
         .reference("locations")
-        .map(row => (row("location_id").toInt, row("timezone"), true))
-        .toDF("location_id", "timezone", "active"),
+        .map(row => (row("location_id").toInt, row("timezone"), row("kind"), true))
+        .toDF("location_id", "timezone", "kind", "active"),
       "ref.location_xref" -> feeds
         .reference("location_xref")
         .map(row => (row("code_system"), row("code"), row("location_id").toInt, true))

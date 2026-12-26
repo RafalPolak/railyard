@@ -1,6 +1,7 @@
 package io.railyard.sim.feed;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.SortedMap;
 
 /** One thing a partner publishes, and when. */
@@ -42,6 +43,22 @@ public sealed interface FeedItem {
         @Override
         public Target target() {
             return Target.TMS;
+        }
+    }
+
+    /**
+     * How the weather service answers questions about one place in bad weather.
+     *
+     * @param mapping a stub mapping of WireMock, as JSON
+     */
+    record WeatherAnswer(byte[] mapping, Instant availableAt) implements FeedItem {
+
+        /** Marks what comes from a scenario, so that it can be removed again. */
+        public static final Map<String, String> METADATA = Map.of("source", "railyard-sim");
+
+        @Override
+        public Target target() {
+            return Target.WEATHER;
         }
     }
 

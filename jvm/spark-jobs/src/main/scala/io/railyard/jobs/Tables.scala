@@ -261,6 +261,105 @@ final case class WeatherRow(
     wind_speed_kmh: Option[Double]
 )
 
+// Gold: answers to questions of the business.
+
+/** A yard on one day (UTC). Dwell times are those of the wagons that left on this day.
+  *
+  * @param stock_end
+  *   wagons in the yard at midnight
+  * @param inferred
+  *   arrivals and departures that nobody has reported, but that must have happened
+  */
+final case class YardDayRow(
+    location_id: Int,
+    day: LocalDate,
+    wagons_in: Long,
+    wagons_out: Long,
+    stock_start: Long,
+    stock_end: Long,
+    dwell_p50_h: Option[Double],
+    dwell_p90_h: Option[Double],
+    peak_humped_per_hour: Long,
+    bad_orders: Long,
+    inferred: Long
+)
+
+/** @param wagons_avg
+  *   wagons on the track, averaged over the hour
+  */
+final case class TrackHourRow(
+    location_id: Int,
+    track: Int,
+    hour_utc: Instant,
+    wagons_avg: Double,
+    wagons_in: Long
+)
+
+/** One train on one day, from start to end.
+  *
+  * @param outcome
+  *   RAN, CANCELLED, or UNKNOWN as long as nobody has seen it at its terminus
+  */
+final case class TrainRow(
+    train_uid: String,
+    service_date: LocalDate,
+    ru_code: Option[String],
+    origin_id: Int,
+    terminus_id: Int,
+    planned_arrival_ts: Option[Instant],
+    actual_arrival_ts: Option[Instant],
+    delay_s: Option[Long],
+    outcome: String
+)
+
+final case class OtpDayRow(
+    service_date: LocalDate,
+    ru_code: Option[String],
+    origin_id: Int,
+    terminus_id: Int,
+    planned: Long,
+    ran: Long,
+    cancelled: Long,
+    on_time_5: Long,
+    on_time_15: Long,
+    mean_delay_min: Option[Double],
+    p90_delay_min: Option[Double]
+)
+
+/** A part of the delay of a train that has one cause.
+  *
+  * @param kind
+  *   PRIMARY, or SECONDARY if the train only waited for another one. Then the cause is that of the other
+  *   train
+  * @param train_gained_s
+  *   all delay that the train has gained on its way. The parts have to add up to it
+  * @param bad_weather
+  *   whether there was bad weather at the place and hour; missing if nobody knows
+  */
+final case class DelayCauseRow(
+    train_uid: String,
+    service_date: LocalDate,
+    location_id: Int,
+    kind: String,
+    cause_code: String,
+    cause_group: String,
+    responsible_party: String,
+    culprit_train_uid: Option[String],
+    seconds: Double,
+    train_gained_s: Long,
+    bad_weather: Option[Boolean]
+)
+
+final case class DelayDayRow(
+    service_date: LocalDate,
+    kind: String,
+    cause_group: String,
+    responsible_party: String,
+    minutes: Double,
+    bad_weather_minutes: Double,
+    trains: Long
+)
+
 final case class DqResultRow(
     run_id: String,
     checked_at: Instant,
@@ -311,5 +410,14 @@ object Tables {
   val TrainRunningRejects: LakeTable = table[MessageRejectRow]("bronze.train_running_rejects", ByIngestion)
   val TrainPassing: LakeTable = table[TrainPassingRow]("silver.train_running", "service_date")
   val MessageKey: Seq[String] = Seq("_topic_id", "_kafka_partition", "_kafka_offset")
+  val YardDay: LakeTable = table[YardDayRow]("gold.yard_dwell_daily", "day")
+  val TrackHour: LakeTable = table[TrackHourRow]("gold.yard_track_occupancy_hourly", "days(hour_utc)")
+  val Train: LakeTable = table[TrainRow]("gold.train_punctuality", "service_date")
+  val OtpDay: LakeTable = table[OtpDayRow]("gold.train_otp_daily", "service_date")
+  val DelayCause: LakeTable = table[DelayCauseRow]("gold.delay_cause", "service_date")
+  val DelayDay: LakeTable = table[DelayDayRow]("gold.delay_attribution_daily", "service_date")
+
+  /** What can be audited on a branch, published and exported. */
+  val Gold: Seq[LakeTable] = Seq(YardDay, TrackHour, Train, OtpDay, DelayCause, DelayDay)
   val DqResults: LakeTable = table[DqResultRow]("audit.dq_results", "days(checked_at)")
 }

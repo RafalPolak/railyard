@@ -37,9 +37,11 @@ final class JobRunner(jobs: Seq[SparkJob], contextFor: (Map[String, String], Job
       started: Long
   ): Int =
     try {
+      Lineage.forget()
       val result = job.run(contextFor(env, args))
       result.checks.filterNot(_.passed).foreach(check => log.warn(s"data quality: $check"))
-      out.println(result.json(job.name, (System.nanoTime() - started) / 1000000))
+      val duration = (System.nanoTime() - started) / 1000000
+      out.println(result.json(job.name, duration, Lineage.inputs, Lineage.outputs))
       result.exitCode
     } catch {
       case nothing: NoNewData =>

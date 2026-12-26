@@ -29,6 +29,7 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
 
   def read(spark: SparkSession): DataFrame = {
     createIfMissing(spark)
+    Lineage.reads(LakeConfig.Catalog, name)
     spark.table(qualified)
   }
 
@@ -41,6 +42,7 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
   /** Adds the rows whose key is not there yet. For facts that never change. */
   def insertNew(rows: DataFrame, key: Seq[String]): Unit = {
     createIfMissing(rows.sparkSession)
+    Lineage.writes(LakeConfig.Catalog, name)
     columnsOf(rows)
       .dropDuplicates(key)
       .as("s")
@@ -58,6 +60,7 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     */
   def synchronize(rows: DataFrame, key: Seq[String], scope: DataFrame): Unit = {
     createIfMissing(rows.sparkSession)
+    Lineage.writes(LakeConfig.Catalog, name)
     val columns = schema.fieldNames.toSeq
     val wanted = columnsOf(rows).withColumn("_wanted", lit(true))
     val obsolete = rows.sparkSession
@@ -87,6 +90,42 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     */
   def replaceWhere(rows: DataFrame, condition: Column): Unit = {
     createIfMissing(rows.sparkSession)
-    rows.select(schema.fieldNames.map(rows(_)).toSeq: _*).writeTo(qualified).overwrite(condition)
+    Lineage.writes(LakeConfig.Catalog, name)
+    columnsOf(rows).writeTo(qualified).overwrite(condition)
+  }
+
+  // --- Write-Audit-Publish (ADR-0008) ---------------------------------------------------------
+
+  /** Writes like [[replaceWhere]], but where nobody can see it: on a branch that starts at the published
+    * state. A retry starts the branch again. If a run fails for good, its branch goes with the next expiry of
+    * snapshots after a week.
+    */
+  def draft(branch: String, rows: DataFrame, condition: Column): Unit = {
+    val spark = rows.sparkSession
+    createIfMissing(spark)
+    Lineage.writes(LakeConfig.Catalog, name)
+    // Not CREATE OR REPLACE, which refuses a table that has never been published
+    spark.sql(s"ALTER TABLE $qualified DROP BRANCH IF EXISTS $branch")
+    spark.sql(s"ALTER TABLE $qualified CREATE BRANCH $branch RETAIN 7 DAYS")
+    columnsOf(rows).writeTo(s"$qualified.branch_$branch").overwrite(condition)
+  }
+
+  def readDraft(spark: SparkSession, branch: String): DataFrame = {
+    Lineage.reads(LakeConfig.Catalog, name)
+    spark.table(s"$qualified.branch_$branch")
+  }
+
+  /** Makes the draft the truth, in one step without copying anything. Publishing twice is harmless: the
+    * second time there is no branch any more.
+    */
+  def publish(spark: SparkSession, branch: String): Boolean = {
+    createIfMissing(spark)
+    val exists = !spark.table(s"$qualified.refs").where(col("name") === branch).isEmpty
+    if (exists) {
+      Lineage.writes(LakeConfig.Catalog, name)
+      spark.sql(s"CALL ${LakeConfig.Catalog}.system.fast_forward('$qualified', 'main', '$branch')")
+      spark.sql(s"ALTER TABLE $qualified DROP BRANCH $branch")
+    }
+    exists
   }
 }

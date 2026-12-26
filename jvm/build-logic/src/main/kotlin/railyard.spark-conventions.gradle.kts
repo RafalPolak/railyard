@@ -15,8 +15,12 @@ dependencies {
 tasks.test {
     maxHeapSize = "2g"
     // Each JVM has its own Spark session and its own lake.
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 6)
     systemProperty("user.timezone", "UTC")
+    // Downloaded jars before our own classes. Otherwise Java looks for each of Spark's many thousand classes in our
+    // directories first, and in a container on Windows every such look crosses to the host: about a minute per JVM.
+    val downloads = gradle.gradleUserHomeDir
+    doFirst { classpath = files(classpath.files.sortedBy { !it.startsWith(downloads) }) }
     // What spark-submit adds by itself on Java 17 and later (JavaModuleOptions in Spark's launcher).
     jvmArgs(
         listOf(

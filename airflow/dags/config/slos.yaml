@@ -1,0 +1,25 @@
+# What ry15_dq_sentinel expects of the data. Durations are ISO 8601: PT30M = 30 minutes, P1D = 1 day.
+
+# How old may the newest data be? "critical" sends a mail at once, everything else waits for the digest.
+freshness:
+  - { asset: silver.train_running, max_age: PT30M, critical: true }
+  - { asset: silver.wagon_events, max_age: PT3H, critical: true }
+  - { asset: silver.weather_hourly, max_age: PT3H }
+  # Published at 05:00 local time, and it needs a while to get here
+  - { asset: silver.delay_reports, daily_by: "06:00", critical: true }
+  - { asset: silver.schedule, max_age: P8D }
+  - { asset: gold.yard_dwell, max_age: PT26H }
+  - { asset: gold.delay_attribution, max_age: PT26H }
+
+# Is yesterday like the same weekday in the weeks before?
+volumes:
+  - { subject: wagons through the yards, table: mart.yard_dwell_daily, date: day, columns: [wagons_in, wagons_out] }
+  - { subject: planned trains, table: mart.train_otp_daily, date: service_date, columns: [planned] }
+
+# How much of what partners send is unusable? Below `at_least` files or records nobody can tell.
+quarantine: { days: 7, at_least: 20, warn: 0.05, critical: 0.2 }
+
+stuck_after: PT2H
+# The same trouble is reported again after this time, not every hour.
+repeat_page: PT12H
+repeat_digest: P1D

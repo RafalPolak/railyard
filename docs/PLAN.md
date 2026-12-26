@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 to 3 are implemented; what they changed is marked *(Phase 0)* to *(Phase 3)* |
+| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 to 4 are implemented; what they changed is marked *(Phase 0)* to *(Phase 4)* |
 | **Date** | 2026-12-18 |
 | **Scope** | Batch and micro-batch data platform for rail freight data (timetables, wagon movements, train running, delays) |
 | **Stack** | Apache Airflow 3.4 · Java 21 · Scala 2.13 / Apache Spark 4.1 · Apache Iceberg · FTP/SFTP · Kafka · PostgreSQL · Docker Compose |
@@ -190,7 +190,6 @@ flowchart LR
     WH --> GRAF["Grafana"]
     AF --> MAIL["Mailpit (alerts)"]
     AF -.-> LIN["Marquez (OpenLineage)"]
-    JOBS -.-> LIN
     AF -->|"outbound reports"| SFTP
 ```
 
@@ -230,7 +229,7 @@ flowchart LR
 | Streaming | **Apache Kafka 4.x** (KRaft, official image) | Standard; native Spark connector | Redpanda |
 | FTP / SFTP | vsftpd (`delfer/alpine-ftp-server`, fixed passive port range) / atmoz-sftp | Light, several accounts from one setting *(Phase 0)* | pure-ftpd |
 | HTTP mocks | **WireMock** | Offline, reproducible external APIs | MockServer |
-| Lineage | **OpenLineage + Marquez** | Native Airflow provider and Spark listener | DataHub |
+| Lineage | **OpenLineage + Marquez** | Reported by our job operator *(Phase 4: neither the Airflow provider nor the Spark listener, ADR-0015)* | DataHub |
 | Metrics | StatsD exporter → Prometheus → Grafana | Airflow emits StatsD; Grafana also serves business dashboards | OpenTelemetry collector |
 | JVM build | **Gradle (Kotlin DSL)**, version catalog, convention plugins | One tool for Java + Scala; JaCoCo + scoverage gates | sbt, Maven |
 | Python tooling | **uv** with Airflow's constraints file, ruff (incl. `AIR` rules), mypy, pytest | The constraints file is the only set Airflow tests, so no lock file of our own *(Phase 0)*; ruff flags Airflow 3 anti-patterns | Poetry |
@@ -271,6 +270,9 @@ The Spark 3.5 fallback was not needed.
 | 0010 | Coverage policy: 95 % line + branch per module; exclusion rules |
 | 0011 | Time handling: UTC storage, `java.time`, DST rules |
 | 0012 | Asset-driven scheduling instead of sensors or `TriggerDagRunOperator` chains |
+| 0013 | Silver is computed again for affected days, not patched *(Phase 2)* |
+| 0014 | Watermarks that the DAG commits, instead of streaming checkpoints *(Phase 3)* |
+| 0015 | Metrics by OpenTelemetry, lineage from the job contract, results straight from the warehouse *(Phase 4)* |
 
 ---
 
@@ -380,14 +382,16 @@ Reference master data lives in schema `ref` (locations, crosswalk, wagon types, 
 
 | Table | Grain | Key measures |
 |---|---|---|
-| `yard_dwell_daily` | yard × date | wagons in/out, dwell p50/p90 (h), peak hump rate (wagons/h), bad-order count |
-| `yard_track_occupancy_hourly` | yard × track × hour | occupancy, utilisation |
+| `yard_dwell_daily` | yard × date | wagons in/out, stock at midnight, dwell p50/p90 (h), peak hump rate (wagons/h), bad-order count, inferred movements |
+| `yard_track_occupancy_hourly` | yard × track × hour | average number of wagons *(Phase 4: no utilisation, nobody tells us how long the tracks are)* |
+| `train_punctuality` | train × date | outcome and delay at the terminus *(Phase 4)*; the source of the next table |
 | `train_otp_daily` | date × RU × route | trains, % on time ≤ 5 min / ≤ 15 min, mean and p90 delay, cancellations |
-| `delay_attribution_daily` | date × cause group × responsible party | primary and secondary minutes, weather-flagged minutes |
+| `delay_cause` | part of a delay | cause, root cause, culprit train, bad weather *(Phase 4)*; the source of the next table |
+| `delay_attribution_daily` | date × kind × cause group × responsible party | primary and secondary minutes, weather-flagged minutes |
 | `wagon_trip` | wagon trip | origin, destination, yards visited, planned vs actual transit |
 | `wagon_eta_current` | wagon (as-of) | current location, next train, ETA, confidence, `at_risk` |
 | `wagon_utilisation_weekly` | wagon type × week | loaded / empty share, idle days |
-| `dq_scorecard_daily` | dataset × date | pass rate, freshness, quarantine rate |
+| `mart.dq_scorecard` | question × hour | status, observed, expected *(Phase 4: only in Postgres, where its inputs are)* |
 
 **Partitioning:** event tables by `days(event_ts)`, sorted by `(location_id, train_uid)` for pruning. Hourly writes produce small files; `ry17` compacts them.
 
@@ -479,7 +483,8 @@ Credentials arrive as environment variables. The custom operator injects them fr
 
 ```json
 {"status":"OK","job":"yard-dwell-gold","rows_in":182344,"rows_out":4211,"rows_rejected":0,
- "outputs":[{"table":"gold.yard_dwell_daily","branch":"audit_7f3c","snapshot_id":81234}],
+ "inputs":["lake:silver.wagon_event","warehouse:ref.locations"],
+ "outputs":["lake:gold.yard_dwell_daily","lake:gold.yard_track_occupancy_hourly"],
  "dq":{"blocking_failures":0,"warnings":1},"affected_dates":["2026-03-28"],"duration_ms":41234}
 ```
 
@@ -495,7 +500,7 @@ Credentials arrive as environment variables. The custom operator injects them fr
 
 ### 7.4 Data-quality framework (in `spark-common`)
 
-- Checks are a Scala ADT: `NotNull`, `Unique(keys)`, `InRange`, `Matches(regex)`, `References(dim)`, `Holds(sql)` *(Phase 2)*; `Freshness(maxLag)`, `RowCountAnomaly(lookback, threshold)`, `Conservation(lhs, rhs, tolerance)` in Phase 4.
+- Checks are a Scala ADT: `NotNull`, `Unique(keys)`, `InRange`, `Matches(regex)`, `References(dim)`, `Holds(sql)` *(Phase 2)*; `Conservation(key, sum, equals, within)` *(Phase 4)*. Freshness and volume are not checks of a job: when data is missing, no job runs. `ry15` asks these questions from outside *(Phase 4)*.
 - Thresholds and severities (`BLOCKING`, `WARN`, `INFO`) live in `spark-jobs/src/main/resources/dq/<dataset>.yaml`, so they are tuned without touching code. All rules about single rows are evaluated in one pass over the data.
 - Results go to `audit.dq_results` (Iceberg) and `ops.dq_results` (Postgres) and are summarised in the job result JSON.
 - **Domain invariants** are the most valuable checks:
@@ -506,9 +511,9 @@ Credentials arrive as environment variables. The custom operator injects them fr
 
 ### 7.5 Write-Audit-Publish (ADR-0008)
 
-Gold tables and the critical silver tables are published through Iceberg branches:
+Gold tables are published through Iceberg branches *(Phase 4: silver is protected by asset events instead, ADR-0008)*:
 
-1. Write to branch `audit_<sanitized run_id>` (Spark conf `spark.wap.branch`). A retry drops and recreates the same branch, so retries are idempotent.
+1. Write to branch `audit_<hash of DAG and run>`. A retry drops and recreates the same branch, so retries are idempotent.
 2. Run DQ against the branch.
 3. If there are no BLOCKING failures, `CALL system.fast_forward('<table>', 'main', '<branch>')` and drop the branch. Otherwise exit with 20 and keep the branch, with a time-to-live, for investigation.
 
@@ -541,7 +546,6 @@ airflow/src/railyard_airflow/
 ├── factory/             # receiving_dag_factory(source_cfg)
 ├── timetables/          # FreightWorkingDayTimetable (+ plugin registration)
 ├── notifiers/           # alert formatting on top of the SMTP notifier
-├── lineage/             # OpenLineage facets for RailyardJobOperator
 └── logic/               # pure functions: interval maths, classification routing, SLO evaluation, ...
 ```
 
@@ -552,7 +556,7 @@ airflow/src/railyard_airflow/
 - `auto_remove="force"`; a memory limit per job class;
 - standard arguments from the data interval; credentials injected from connections and masked;
 - `do_xcom_push=True` for the result line; exit-code mapping as in §7.3;
-- writes to `ops.job_runs`; OpenLineage facets from the declared inputs and outputs.
+- writes to `ops.job_runs`; puts the affected dates into the events of its outlets; reports what the job has read and written to Marquez *(Phase 4)*.
 
 ### 8.3 Connections, pools, configuration
 
@@ -722,7 +726,7 @@ fetch_manifest ──► detect_changes (short_circuit: sha256 vs registry)
 
 **Purpose.** *(Phase 1: implemented.)* Drives the simulator for demos and E2E ("dispatch a scenario onto the network").
 **Schedule.** `None` (manual).
-**Params** (JSON-schema validated UI form): `scenario` ∈ {`normal_week`, `storm`, `partner_outage`, `schema_drift`, `dst_weekend`}, `start_date`, `days` (1–14), `seed`, `fault_profile`, `targets` (multi-select: registry, ftp_a, ftp_b, sftp, kafka; tms from Phase 3).
+**Params** (JSON-schema validated UI form): `scenario` ∈ {`normal_week`, `storm`, `partner_outage`, `schema_drift`, `dst_weekend`}, `start_date`, `days` (1–14), `seed`, `fault_profile`, `targets` (multi-select: registry, ftp_a, ftp_b, sftp, kafka; tms from Phase 3, weather from Phase 4).
 
 ```
 validate_params ──► post_scenario (HttpOperator → sim admin API) ──► wait_until_done (HttpSensor, reschedule) ──► report
@@ -922,6 +926,8 @@ affected_dates (union of triggering events' extra ∪ D-1)
 outlet: gold.yard_dwell
 ```
 
+*(Phase 4)* A wagon that came on Monday changes the stock of Tuesday, so everything from the first affected day on is computed again. Lost arrivals and departures are inferred from other signs of the wagon and counted (`inferred`), otherwise one lost report would keep a wagon in the yard for ever.
+
 **Logic.** Sessionize wagon visits per `(wagon, yard)` with window functions (arrival → departure; an open visit means the wagon is still in the yard); hump throughput per hour; classification-track occupancy; rip-track (bad-order) counts and repair times.
 **Patterns.** Write-Audit-Publish as visible tasks; conservation-law DQ; atomic serving swap.
 
@@ -943,7 +949,9 @@ affected_dates
 outlets: gold.train_otp, gold.delay_attribution
 ```
 
-**Shows.** AND asset condition; nested TaskGroups; parallel branches joined by one publish gate; column-level lineage in Marquez.
+*(Phase 4)* The four steps from `segment_delays` to `flag_weather` are functions of one Spark job, `attribute_delays`: as tasks they would need three intermediate tables and three more container starts. A waiting train is linked to the late train that brought the last of its wagons. If that one was late for several reasons, the minutes are shared in the same proportions. The snow of the `storm` scenario is in the mocked weather too: the simulator teaches WireMock (target `weather`).
+
+**Shows.** AND asset condition; nested TaskGroups; parallel branches joined by one publish gate; lineage in Marquez.
 **Patterns.** Allocation with a conservation invariant; bounded graph propagation; all-or-nothing multi-table publish.
 
 ---
@@ -971,10 +979,12 @@ pin_snapshots (Iceberg snapshot ids as of logical_date: schedule_effective, trai
 
 ```
 [freshness_checks, volume_anomaly_checks, quarantine_rate_checks, stuck_run_checks (REST API v2, read-only token)]
-  ──► scorecard (gold.dq_scorecard + mart)
+  ──► scorecard (mart.dq_scorecard)
   ──► route_alerts (@task.branch: page | digest | none; cooldown via ops.alert_state)
   ──► notify
 ```
+
+*(Phase 4)* A fifth question, `check_quality`, reads the last result of every data quality check. A question that cannot be answered is an alarm of its own. Freshness comes from the events of the assets, which tasks can read without the API; the API is only needed for runs that are stuck, with an account that can only read.
 
 **Config.** `config/slos.yaml`: freshness per asset with business-hours windows (`silver.train_running` < 30 min, `silver.delay_reports` by 06:00 UTC, timetables weekly), plus volume baselines.
 **Also.** Business-critical DAGs declare **Deadline Alerts**, e.g. ry18 must finish within 2 h of its scheduled time and ry13 within 90 min of being queued. The sentinel covers what Deadline Alerts cannot see: data that never arrived, so no run was ever created.
@@ -1073,13 +1083,13 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 ### 10.5 Observability
 
 - **Logs:** JVM jobs log JSON (log4j2 `JsonTemplateLayout`) with MDC fields `dag_id, run_id, task_id, try_number, job`. DockerOperator streams container output into Airflow task logs. Python uses structured logging.
-- **Metrics:** Airflow StatsD → statsd-exporter → Prometheus. Job metrics (rows in/out/rejected, duration) come from the result JSON into `ops.job_runs`, which Grafana reads directly. That is simpler than a Pushgateway.
-- **Lineage:** the OpenLineage Airflow provider plus the `openlineage-spark` listener feed Marquez. `RailyardJobOperator` contributes input/output facets, so container jobs are not black boxes.
+- **Metrics:** Airflow → OpenTelemetry → Prometheus, with nothing in between *(Phase 4, ADR-0015)*. Job metrics (rows in/out/rejected, duration) come from the result JSON into `ops.job_runs`, which Grafana reads directly. That is simpler than a Pushgateway.
+- **Lineage:** jobs name the tables they read and write in their result line, and `RailyardJobOperator` sends that to Marquez *(Phase 4, ADR-0015)*. Table level, not columns.
 - **Dashboards** (provisioned as code):
   - *Signal box*: platform health, DAG success and duration, pool usage;
   - *Inspection*: DQ scorecard, quarantine rates per partner;
   - *Yard*: dwell, hump throughput, track occupancy;
-  - *Network*: OTP, delay attribution, at-risk wagons.
+  - *Network*: OTP, delay attribution; at-risk wagons follow with `ry14`.
 
 ### 10.6 Security
 
@@ -1167,7 +1177,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 |---|---|---|
 | *(core, default)* | `airflow-apiserver`, `airflow-scheduler`, `airflow-dag-processor`, `airflow-triggerer`, `airflow-init`¹, `airflow-postgres`, `warehouse-postgres`, `legacy-tms-postgres`, `seaweedfs` (creates its buckets itself), `db-migrate`¹, `ftp`, `sftp`, `wiremock`, `mailpit`, `simulator`, `docker-socket-proxy` | ~2.3 GB measured |
 | `streaming` | `kafka` (KRaft), `kafka-init`¹ (topics) | +0.4 GB measured |
-| `observability` | `statsd-exporter`, `prometheus`, `grafana` | +0.5 GB |
+| `observability` | `prometheus`, `grafana` | +0.5 GB |
 | `lineage` | `marquez`, `marquez-db`, `marquez-web` | +1 GB |
 | `celery` | `valkey`, `airflow-worker` ×2, `flower` | +1.5 GB |
 | `spark-cluster` | `spark-master`, `spark-worker` ×2 (alternative to local mode) | +3 GB |
@@ -1209,7 +1219,7 @@ railyard/
 ├── compose.yaml  compose.override.yaml  compose.ci.yaml  compose.tools.yaml
 ├── infra/                         # config mounted into services
 │   ├── ftp/  sftp/  wiremock/mappings/  grafana/{dashboards,provisioning}/
-│   ├── prometheus/  statsd/  kafka/  seaweedfs/  airflow/{pools.json}
+│   ├── prometheus/  full.env  kafka/  seaweedfs/  airflow/{pools.json}
 ├── airflow/
 │   ├── Dockerfile                 # FROM apache/airflow:<ver>-python3.12 + providers (constraints) + railyard_airflow
 │   ├── pyproject.toml  requirements.txt  requirements-dev.txt
@@ -1287,7 +1297,7 @@ Vertical slices: every phase ends with something runnable and with all coverage 
 | **1 Domain, contracts, simulator** ✅ | M | `domain`, `contracts`, `simulator` (batch, real-time, admin API; all five scenarios), golden `dst_weekend` scenario, `db-migrations`. **ry02, ry03** | Simulator output passes contract tests; golden hash stable |
 | **2 Receiving & ingestion** ✅ | L | `parsers`, `ingest-cli`, `spark-common` (job framework, IcebergIO, DQ v1), bronze + silver jobs; plugin package (operator, trigger, factory, task-group template, registry hook). **ry04–ry08** | First E2E: landing → silver for the golden scenario |
 | **3 Enrichment & advanced sources** ✅ | M | WireMock mappings, TMS seed + change generator, Kafka streaming job. **ry09–ry11** | Backfill of ry09 over the scenario; SCD2 and streaming idempotency tests |
-| **4 Gold & quality** | L | WAP, DQ v2 (invariants), mart export, Grafana dashboards, OpenLineage + Marquez. **ry12, ry13, ry15** | Gold vs ground truth within tolerance; DQ scorecard live |
+| **4 Gold & quality** ✅ | L | WAP, DQ v2 (invariants), mart export, Grafana dashboards, OpenLineage + Marquez. **ry12, ry13, ry15** | Gold vs ground truth within tolerance; DQ scorecard live |
 | **5 Expert** | L | `planner` (CSA), **ry14, ry16, ry17, ry18**, custom timetable plugin | Reproducible ETA reruns; reprocess + rollback demo; outbound delivered idempotently |
 | **6 Hardening** | M | End-to-end runs of the scenarios `storm`, `partner_outage`, `schema_drift`; 10× performance run; chaos tests; mutation testing; security scans; runbooks; README walkthrough | All success criteria S1–S6 met |
 

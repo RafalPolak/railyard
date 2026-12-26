@@ -9,6 +9,7 @@ from airflow.providers.docker.exceptions import (
     DockerContainerFailedSkipException,
 )
 from airflow.providers.docker.operators.docker import DockerOperator
+from airflow.sdk import Asset
 from airflow.sdk.exceptions import AirflowException, AirflowFailException
 
 from railyard_airflow.operators import job
@@ -104,6 +105,31 @@ def test_only_a_job_that_reads_a_source_gets_its_secrets():
         run([OK], source="kafka_default")[0]._private_environment["KAFKA_BOOTSTRAP"] == "kafka:9092"
     )
     assert isinstance(run([OK], source="ftp_partner_a")[1], Exception)
+
+
+def test_whoever_listens_to_an_asset_learns_which_days_have_changed(monkeypatch):
+    asset = Asset(name="gold.x", uri="s3://x")
+    events = {asset: SimpleNamespace(extra=None)}
+    monkeypatch.setitem(CONTEXT, "outlet_events", events)
+    run(['{"status":"OK","affected_dates":["2026-03-27"]}'], outlets=[asset])
+    assert events[asset].extra == {"affected_dates": ["2026-03-27"]}
+
+
+@pytest.mark.parametrize(
+    ("outcome", "end"),
+    [
+        ([OK], "COMPLETE"),
+        (DockerContainerFailedSkipException("Skipping."), "ABORT"),
+        (DockerContainerFailedException("{'StatusCode': 20}", logs=[DQ_FAILED]), "FAIL"),
+    ],
+)
+def test_every_start_has_an_end_in_the_lineage(outcome, end):
+    with mock.patch.object(job.lineage, "report") as report:
+        run(outcome)
+    assert [call.args[:2] for call in report.call_args_list] == [
+        ("START", "d/r/g.t/2"),
+        (end, "d/r/g.t/2"),
+    ]
 
 
 def test_the_result_is_found_in_any_kind_of_output():

@@ -36,7 +36,8 @@ object Reference {
     *   WAREHOUSE_JDBC_URL, WAREHOUSE_USER and WAREHOUSE_PASSWORD, needed only when a table is read
     */
   def warehouse(env: Map[String, String]): Reference = new Reference {
-    override def table(spark: SparkSession, name: String): DataFrame =
+    override def table(spark: SparkSession, name: String): DataFrame = {
+      Lineage.reads("warehouse", name)
       spark.read
         .format("jdbc")
         .option("url", env("WAREHOUSE_JDBC_URL"))
@@ -44,5 +45,6 @@ object Reference {
         .option("password", env("WAREHOUSE_PASSWORD"))
         .option("dbtable", name)
         .load()
+    }
   }
 }

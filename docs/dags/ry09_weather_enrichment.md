@@ -18,7 +18,8 @@ Missed hours are not caught up by themselves. After a week off, the first thing 
 **Some answers may be missing.** Each request is tried six times, two at a time. If at least 90 % of the locations have
 an answer, the hour is loaded without the rest. Otherwise the run fails.
 
-**Offline or live** is only a matter of the connection `weather_api`. By default WireMock answers. For real weather set
+**Offline or live** is only a matter of the connection `weather_api`. By default WireMock answers. It knows the snow of the
+last scenario that was played, because the simulator tells it (target `weather`). For real weather set
 it to `https://api.open-meteo.com`; it knows about the last three months.
 
 **When it fails.** Clear the run. The raw answers are in `landing/weather/`, and loading an hour again replaces it.

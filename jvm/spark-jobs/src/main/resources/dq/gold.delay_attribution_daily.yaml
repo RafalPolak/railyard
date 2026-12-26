@@ -1,0 +1,2 @@
+- { name: day_and_cause_are_unique, type: unique, columns: [service_date, kind, cause_group, responsible_party], severity: BLOCKING }
+- { name: weather_is_a_part, type: holds, severity: BLOCKING, condition: "bad_weather_minutes BETWEEN 0 AND minutes + 0.001" }

@@ -1,0 +1,3 @@
+- { name: track_and_hour_are_unique, type: unique, columns: [location_id, track, hour_utc], severity: BLOCKING }
+- { name: occupancy_is_not_negative, type: holds, severity: BLOCKING, condition: "wagons_avg >= 0" }
+- { name: tracks_are_not_endless, type: in_range, column: wagons_avg, min: 0, max: 400, severity: WARN }

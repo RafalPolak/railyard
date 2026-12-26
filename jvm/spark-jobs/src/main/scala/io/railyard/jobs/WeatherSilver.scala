@@ -4,7 +4,7 @@ import java.time.{LocalDateTime, ZoneOffset}
 import scala.jdk.CollectionConverters._
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
-import io.railyard.spark.{DataQuality, JobContext, JobResult, SparkJob}
+import io.railyard.spark.{DataQuality, JobContext, JobResult, Lineage, SparkJob}
 
 /** Raw answers of the weather API to `silver.weather_hourly`.
   *
@@ -17,6 +17,7 @@ object WeatherSilver extends SparkJob {
   override def run(context: JobContext): JobResult = {
     val spark = context.spark
     import spark.implicits._
+    Lineage.reads("landing", "weather")
     // One answer per location and hour: no reason to bother executors with a dozen tiny files.
     val rows =
       read(context, context.args.required("work")).required("files").elements().asScala.toSeq.flatMap {

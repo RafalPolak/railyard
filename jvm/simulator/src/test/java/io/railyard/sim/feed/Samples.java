@@ -64,6 +64,7 @@ public final class Samples {
                         message.topic() + " " + message.key() + " v" + message.schemaVersion() + " "
                                 + message.availableAt() + " " + sha256(message.value());
                     case FeedItem.RowChange change -> change.toString();
+                    case FeedItem.WeatherAnswer answer -> answer.availableAt() + " " + sha256(answer.mapping());
                 })
                 .toList();
     }

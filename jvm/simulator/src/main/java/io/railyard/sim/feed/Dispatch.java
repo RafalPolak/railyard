@@ -35,6 +35,7 @@ public record Dispatch(
         items.addAll(TrainRunningFeed.items(world, new Faults(rates, Target.KAFKA, request.seed(), injected)));
         List<FeedItem.RowChange> fleet = FleetFeed.changes(world);
         items.addAll(fleet);
+        items.addAll(WeatherFeed.items(world));
         items.removeIf(item -> !request.targets().contains(item.target()));
         items.sort(Comparator.comparing(FeedItem::availableAt));
 

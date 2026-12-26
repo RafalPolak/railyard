@@ -47,7 +47,7 @@ def warehouse():
     connection = PostgresHook(postgres_conn_id="warehouse").get_conn()
     connection.autocommit = True
     with connection.cursor() as cursor:
-        cursor.execute("DROP SCHEMA IF EXISTS ops, ref CASCADE; CREATE SCHEMA ops")
+        cursor.execute("DROP SCHEMA IF EXISTS ops, ref, mart CASCADE; CREATE SCHEMA ops")
         for path in sorted(migrations.glob("V*.sql"), key=lambda p: int(p.name[1:].split("__")[0])):
             cursor.execute(path.read_text(encoding="utf-8"))
 

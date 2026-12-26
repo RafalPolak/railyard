@@ -5,8 +5,9 @@ FTP, SFTP, Kafka, a database and HTTP APIs, and routes them through a lakehouse 
 
 **Stack:** Airflow 3 · Java 21 · Scala 2.13 on Spark 4.1 · Apache Iceberg · PostgreSQL · Docker Compose
 
-**Status:** Phases 0 to 3 of the [plan](docs/PLAN.md) work: the stack, a simulator that produces the feeds, and eleven DAGs
-that bring them from FTP, SFTP, Kafka, a database and an HTTP API into silver tables. The business marts come next.
+**Status:** Phases 0 to 4 of the [plan](docs/PLAN.md) work: the stack, a simulator that produces the feeds, and fourteen DAGs
+that bring them from FTP, SFTP, Kafka, a database and an HTTP API to audited results: how long wagons wait in the yards,
+which trains were late, and why. Dashboards, lineage and a watchdog for the data are part of it. Forecasts come next.
 
 ## Quick start
 
@@ -31,15 +32,19 @@ Then open Airflow at <http://localhost:8080>. The user is `admin`; the password 
    four minutes, mostly for starting Spark containers.
 4. Trigger `ry10_wagon_fleet_scd2` for the history of the fleet and `ry11_train_running_stream` for the messages from Kafka,
    or wait for their next hour or ten minutes.
-5. See what came out: `ops.file_registry` and `ops.job_runs` in the warehouse, broken files in the mails, and the silver
-   tables with `just sql`. The [runbook](docs/runbooks/local-stack.md) has the addresses.
+5. `ry12_yard_dwell_mart` and `ry13_delay_attribution_otp` start by themselves when the data is there. With `just up-all`
+   instead of `just up` you can look at the results in Grafana, at <http://localhost:3000>. They are compared with what the
+   simulator knows by `just e2e`.
+6. See what came out: `ops.file_registry` and `ops.job_runs` in the warehouse, broken files in the mails, and the silver
+   and gold tables with `just sql`. The [runbook](docs/runbooks/local-stack.md) has the addresses.
 
 ## Everyday commands
 
 | Command | Does |
 |---|---|
 | `just test` | All tests, with the 95 % coverage gates |
-| `just e2e` | End-to-end tests against the running stack |
+| `just up-all` | The stack with dashboards (Grafana) and lineage (Marquez), about 1.5 GB more |
+| `just e2e` / `just e2e-all` | End-to-end tests against the running stack / against one from `up-all` |
 | `just sim --scenario=storm` | Publish a scenario from the command line |
 | `just live --speed=60` | Play a scenario that starts today, an hour per minute |
 | `just backfill <dag> <from> <to>` | Load past intervals, for example of `ry09_weather_enrichment` |

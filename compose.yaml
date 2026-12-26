@@ -15,12 +15,21 @@ x-airflow: &airflow
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?run "just init" first}
-    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+    # The sentinel (ry15) looks at runs through the API, and can only look.
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin,sentinel:viewer
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/simple_auth_passwords.json
     AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:?}
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?}
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?}@airflow-postgres/airflow
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # Metrics go to Prometheus directly, without a collector in between (profile `observability`).
+    AIRFLOW__METRICS__OTEL_ON: ${RAILYARD_METRICS_ENABLED:-false}
+    # Otherwise every metric comes twice, once with the pool or DAG in its name instead of a label
+    AIRFLOW__METRICS__LEGACY_NAMES_ON: "False"
+    OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://prometheus:9090/api/v1/otlp/v1/metrics
+    OTEL_EXPORTER_OTLP_METRICS_PROTOCOL: http/protobuf
+    OTEL_METRIC_EXPORT_INTERVAL: 15000
+    OTEL_SERVICE_NAME: airflow
     # Connections. In production a secrets backend replaces these with no code change.
     AIRFLOW_CONN_FTP_PARTNER_A: ftp://partner_a:${FTP_PARTNER_A_PASSWORD:?}@ftp:21
     AIRFLOW_CONN_FTP_PARTNER_B: ftp://partner_b:${FTP_PARTNER_B_PASSWORD:?}@ftp:21
@@ -35,12 +44,15 @@ x-airflow: &airflow
       {"conn_type": "aws", "login": "${S3_ACCESS_KEY:?}", "password": "${S3_SECRET_KEY:?}",
        "extra": {"endpoint_url": "http://seaweedfs:8333", "region_name": "us-east-1",
                  "config_kwargs": {"connect_timeout": 5, "retries": {"max_attempts": 3}}}}
+    AIRFLOW_CONN_AIRFLOW_API: http://sentinel:${AIRFLOW_SENTINEL_PASSWORD:?run "just init" again}@airflow-apiserver:8080
     AIRFLOW_CONN_KAFKA_DEFAULT: >-
       {"conn_type": "kafka", "extra": {"bootstrap.servers": "kafka:9092"}}
     AIRFLOW_CONN_SMTP_DEFAULT: >-
       {"conn_type": "smtp", "host": "mailpit", "port": 1025,
        "extra": {"disable_tls": true, "disable_ssl": true, "from_email": "signalbox@railyard.test"}}
     RAILYARD_STREAMING_ENABLED: ${RAILYARD_STREAMING_ENABLED:-true}
+    # Where to report what jobs have read and written (profile `lineage`). Empty = nowhere.
+    RAILYARD_LINEAGE_URL: ${RAILYARD_LINEAGE_URL:-}
     # Job containers are started by Airflow, not by Compose, so they need the network by its name.
     RAILYARD_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-railyard}_jobs
     RAILYARD_ALERT_EMAIL: ${ALERT_EMAIL:-yardmaster@railyard.test}
@@ -90,11 +102,13 @@ services:
       - -c
       - |
         umask 077
-        echo "{\"admin\": \"$$AIRFLOW_ADMIN_PASSWORD\"}" > "$$AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE"
+        printf '{"admin": "%s", "sentinel": "%s"}' "$$AIRFLOW_ADMIN_PASSWORD" "$$AIRFLOW_SENTINEL_PASSWORD" \
+          > "$$AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE"
         exec airflow api-server
     environment:
       <<: *airflow-env
       AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?}
+      AIRFLOW_SENTINEL_PASSWORD: ${AIRFLOW_SENTINEL_PASSWORD:?}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/v2/monitor/health"]
       interval: 15s
@@ -193,6 +207,7 @@ services:
       FLYWAY_PASSWORD: ${WAREHOUSE_PASSWORD:?}
       FLYWAY_DEFAULT_SCHEMA: ops
       FLYWAY_LOCATIONS: filesystem:/flyway/sql
+      FLYWAY_PLACEHOLDERS_DASHBOARDS_PASSWORD: ${DASHBOARDS_DB_PASSWORD:?run "just init" again}
     volumes: ["./jvm/db-migrations/warehouse:/flyway/sql:ro"]
     networks: [platform]
     depends_on:
@@ -280,6 +295,7 @@ services:
       SIM_KAFKA_BOOTSTRAP: kafka:9092
       SIM_TMS_URL: jdbc:postgresql://legacy-tms-postgres:5432/tms
       LEGACY_TMS_PASSWORD: ${LEGACY_TMS_PASSWORD:?}
+      SIM_WEATHER_URL: http://wiremock:8080
       SIM_S3_URL: http://seaweedfs:8333
       SIM_TRUTH_BUCKET: railyard-truth
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
@@ -291,6 +307,7 @@ services:
       sftp: { condition: service_healthy }
       seaweedfs: { condition: service_healthy }
       legacy-tms-postgres: { condition: service_healthy }
+      wiremock: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
       interval: 15s
@@ -382,6 +399,107 @@ services:
       start_period: 15s
       start_interval: 1s
 
+  # --- Dashboards (profile observability) -----------------------------------
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: [observability]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-otlp-receiver
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks: [platform]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    profiles: [observability]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run "just init" again}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/signal-box.json
+      DASHBOARDS_DB_PASSWORD: ${DASHBOARDS_DB_PASSWORD:?}
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [platform]
+    depends_on:
+      db-migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+      start_interval: 1s
+
+  # --- Lineage (profile lineage): which job made which table from what -------
+  marquez-db:
+    image: postgres:17.12-alpine
+    profiles: [lineage]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: marquez
+      # Fixed in the configuration of the Marquez image. Only the lineage network can reach it.
+      POSTGRES_PASSWORD: marquez
+      POSTGRES_DB: marquez
+    volumes: ["marquez-db:/var/lib/postgresql/data"]
+    networks: [lineage]
+    healthcheck: *pg-health
+
+  marquez:
+    image: marquezproject/marquez:0.51.1
+    profiles: [lineage]
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: marquez-db
+      # Its full-text search would need an OpenSearch of its own.
+      SEARCH_ENABLED: "false"
+    networks: [lineage, platform]
+    depends_on:
+      marquez-db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5001/ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+      start_interval: 2s
+
+  marquez-web:
+    image: marquezproject/marquez-web:0.51.1
+    profiles: [lineage]
+    restart: unless-stopped
+    environment:
+      MARQUEZ_HOST: marquez
+      MARQUEZ_PORT: 5000
+      WEB_PORT: 3000
+    networks: [lineage]
+    depends_on:
+      marquez: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
+
   # --- End-to-end tests (just e2e) ------------------------------------------
   e2e:
     image: railyard/airflow:test
@@ -393,6 +511,9 @@ services:
       WAREHOUSE_DSN: postgresql://warehouse:${WAREHOUSE_PASSWORD:?}@warehouse-postgres:5432/warehouse
       LEGACY_TMS_DSN: postgresql://tms:${LEGACY_TMS_PASSWORD:?}@legacy-tms-postgres:5432/tms
       MAILPIT_URL: http://mailpit:8025
+      DASHBOARDS_DSN: postgresql://dashboards:${DASHBOARDS_DB_PASSWORD:?}@warehouse-postgres:5432/warehouse
+      RAILYARD_LINEAGE_URL: ${RAILYARD_LINEAGE_URL:-}
+      GRAFANA_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
       WIREMOCK_URL: http://wiremock:8080
       S3_URL: http://seaweedfs:8333
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
@@ -404,6 +525,7 @@ services:
     volumes:
       - ./e2e:/e2e:ro
       - ./data/golden:/golden:ro
+      - ./infra/grafana/dashboards:/dashboards:ro
       - sftp-known-hosts:/known-hosts:ro
     networks: [platform, sources]
 
@@ -429,6 +551,7 @@ networks:
   sources:
   # What job containers may reach: the lake, the warehouse, and the two sources that they read directly.
   jobs:
+  lineage:
   docker-api:
     internal: true
 
@@ -443,3 +566,5 @@ volumes:
   sftp-known-hosts:
   legacy-tms-db:
   kafka-data:
+  prometheus-data:
+  marquez-db:

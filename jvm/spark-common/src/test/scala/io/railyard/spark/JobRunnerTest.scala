@@ -4,6 +4,7 @@ import java.io.{ByteArrayOutputStream, PrintStream}
 import java.time.{Instant, LocalDate}
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
+import org.apache.spark.sql.types.StructType
 import org.scalatest.EitherValues
 
 class JobRunnerTest extends LakeSuite with EitherValues {
@@ -38,6 +39,12 @@ class JobRunnerTest extends LakeSuite with EitherValues {
     json.get("duration_ms").asLong should be >= 0L
   }
 
+  test("a job can add what only it has to say") {
+    val offsets = new ObjectMapper().readTree("""{"0": 7}""")
+    val (_, json) = run(args)(_ => JobResult(1, 1, details = Map("watermark" -> offsets)))
+    json.get.at("/watermark/0").asInt shouldBe 7
+  }
+
   test("a blocking data quality failure exits with 20 and says why") {
     def result(severity: Severity, passed: Boolean) =
       CheckResult("silver.t", "c", severity, passed, "1 of 2 rows", "0 rows")
@@ -68,6 +75,25 @@ class JobRunnerTest extends LakeSuite with EitherValues {
     JobArgs.parse(Seq("--run-id")).left.value should include("name of a job")
     JobArgs.parse(args.updated(4, "yesterday")).left.value should include("yesterday")
     JobArgs.parse(args.updated(6, "{")).isLeft shouldBe true
+  }
+
+  test("the jobs of one DAG run share a branch, whatever their task and attempt") {
+    def branch(runId: String) = JobArgs.parse(args.updated(2, runId)).value.branch
+    branch("ry12/run+1/build/1") shouldBe branch("ry12/run+1/audit/3")
+    branch("ry12/run+1/build/1") should not be branch("ry12/run+2/build/1")
+    branch("ry12/run+1/build/1") should fullyMatch regex "audit_[0-9a-f]{12}"
+  }
+
+  test("a job says what it has read and written, and not what the one before it did") {
+    val table = LakeTable("silver.lineage", StructType.fromDDL("id INT"))
+    def lists(json: Option[JsonNode]) = Seq("inputs", "outputs").map(json.get.path(_).toString)
+    val (_, first) = run(args) { context =>
+      table.insertNew(context.spark.range(3).selectExpr("CAST(id AS int) AS id"), Seq("id"))
+      JobResult(3, 3)
+    }
+    lists(first) shouldBe Seq("", """["lake:silver.lineage"]""")
+    val (_, second) = run(args)(context => JobResult(table.read(context.spark).count(), 0))
+    lists(second) shouldBe Seq("""["lake:silver.lineage"]""", "")
   }
 
   test("a job names the parameter it misses") {

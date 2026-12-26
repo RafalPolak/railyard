@@ -4,6 +4,9 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
 python := if os_family() == "windows" { "python" } else { "python3" }
 stack := "docker compose --profile streaming"
+# With dashboards and lineage, about 1.5 GB more
+full := "docker compose --env-file .env --env-file infra/full.env --profile streaming --profile observability --profile lineage"
+every := "docker compose --profile streaming --profile observability --profile lineage --profile e2e"
 tools := "docker compose -f compose.tools.yaml"
 
 # On Linux, files that tools write to the checkout should belong to you.
@@ -33,23 +36,27 @@ build-test:
 up: init build
     {{stack}} up -d --wait
 
+# Like `up`, with dashboards (Grafana, http://localhost:3000) and lineage (Marquez, http://localhost:3001)
+up-all: init build
+    {{full}} up -d --wait
+
 # Stop the stack, keep the data
 down:
-    {{stack}} --profile e2e down
+    {{every}} down
     {{tools}} down
 
 # Stop the stack and DELETE all its data
 [confirm("Delete every railyard volume (databases, lake, logs)? [y/N]")]
 reset:
-    {{stack}} --profile e2e down --volumes
+    {{every}} down --volumes
 
 # Show service status
 ps:
-    {{stack}} ps -a
+    {{every}} ps -a
 
 # Follow logs, of all services or one: just logs airflow-scheduler
 logs svc="":
-    {{stack}} logs -f --tail 100 {{svc}}
+    {{every}} logs -f --tail 100 {{svc}}
 
 # Trigger a DAG: just trigger ry01_signal_check
 trigger dag:
@@ -93,6 +100,11 @@ test-jvm:
 e2e: build-test
     {{stack}} run --rm e2e
     {{stack}} run --rm lake-check
+
+# The same against a stack from `up-all`, including dashboards, metrics and lineage
+e2e-all: build-test
+    {{full}} run --rm e2e
+    {{full}} run --rm lake-check
 
 # Lint and type-check
 lint: build-test

@@ -4,3 +4,4 @@ services:
   legacy-tms-postgres:
     tmpfs: [/var/lib/postgresql/data]
     volumes: !override ["./contracts/tms/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro"]
+  marquez-db: { tmpfs: [/var/lib/postgresql/data], volumes: !reset [] }

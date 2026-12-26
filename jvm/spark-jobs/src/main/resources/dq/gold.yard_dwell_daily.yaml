@@ -1,0 +1,6 @@
+- { name: yard_and_day_are_unique, type: unique, columns: [location_id, day], severity: BLOCKING }
+# Conservation: what came in and did not leave is still there.
+- { name: no_wagon_gets_lost, type: holds, severity: BLOCKING, condition: "stock_start + wagons_in - wagons_out = stock_end" }
+- { name: dwell_is_plausible, type: holds, severity: BLOCKING, condition: "dwell_p50_h >= 0 AND dwell_p90_h >= dwell_p50_h AND dwell_p90_h < 24 * 14" }
+# Some reports get lost. If many do, the numbers are guesses.
+- { name: few_arrivals_and_departures_are_inferred, type: holds, severity: WARN, condition: "inferred <= 5 OR inferred <= 0.05 * (wagons_in + wagons_out)" }

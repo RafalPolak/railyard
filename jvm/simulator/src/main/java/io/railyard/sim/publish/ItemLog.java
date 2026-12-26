@@ -38,6 +38,7 @@ final class ItemLog implements Publisher {
                 line.put("deletion", change.deletion());
                 line.put("values", change.values());
             }
+            case FeedItem.WeatherAnswer answer -> line.put("mapping", JSON.readTree(answer.mapping()));
             case FeedItem.RemoteFile file -> throw new IllegalArgumentException("a file is not a line: " + file.path());
         }
         writer.write(JSON.writeValueAsString(line) + "\n");

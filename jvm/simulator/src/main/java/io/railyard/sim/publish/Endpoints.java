@@ -22,6 +22,7 @@ public interface Endpoints {
                 return switch (target) {
                     case KAFKA -> new ItemLog(home.resolve("messages.jsonl"));
                     case TMS -> new ItemLog(home.resolve("rows.jsonl"));
+                    case WEATHER -> new ItemLog(home.resolve("mappings.jsonl"));
                     default -> new FilePublisher(new LocalFiles(home));
                 };
             }
@@ -54,6 +55,7 @@ public interface Endpoints {
                     case KAFKA -> KafkaPublisher.connect(setting("SIM_KAFKA_BOOTSTRAP"));
                     case TMS ->
                         DatabasePublisher.connect(setting("SIM_TMS_URL"), "tms", setting("LEGACY_TMS_PASSWORD"));
+                    case WEATHER -> WeatherPublisher.connect(URI.create(setting("SIM_WEATHER_URL")));
                 };
             }
 

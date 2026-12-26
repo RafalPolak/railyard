@@ -20,6 +20,8 @@ Arguments in, one JSON line out (the last line on stdout), and an exit code that
 - `--as-of` is the time the run stands for. Jobs use it instead of the clock.
 - Lists of files travel through object storage. A command line and a result line have room for a URI, not for hundreds.
 - The result is the last line that starts with `{"status"`. Logs share the stream, and Spark sometimes has a last word.
+- *(Phase 4)* `inputs` and `outputs` in the result name the tables that the job has read and written, as `system:table`
+  (`lake:silver.wagon_event`, `warehouse:mart.delay_cause`). They are the source of the lineage (ADR-0015).
 - Every started container is one row in `ops.job_runs`, whatever its exit code.
 
 ## Consequences

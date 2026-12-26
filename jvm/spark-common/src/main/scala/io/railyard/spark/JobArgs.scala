@@ -19,6 +19,13 @@ final case class JobArgs(job: String, runId: String, asOf: Instant, params: Json
       .map(_.asText)
       .getOrElse(throw new IllegalArgumentException(s"parameter $name is missing"))
 
+  /** The branch that the jobs of one DAG run share, whatever their task and attempt. */
+  def branch: String = {
+    val run = runId.split("/").take(2).mkString("/")
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(run.getBytes("UTF-8"))
+    "audit_" + digest.take(6).map(byte => f"$byte%02x").mkString
+  }
+
   /** A list of dates, as another job has reported it. Empty if there is none. */
   def dates(name: String): Seq[LocalDate] =
     params.path(name).elements().asScala.map(date => LocalDate.parse(date.asText)).toSeq

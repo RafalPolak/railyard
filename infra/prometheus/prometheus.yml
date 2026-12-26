@@ -1,0 +1,17 @@
+# Nothing is scraped but Prometheus itself: Airflow pushes its metrics with OpenTelemetry (ADR-0015).
+global:
+  scrape_interval: 30s
+
+otlp:
+  # airflow.pool.open_slots becomes airflow_pool_open_slots
+  translation_strategy: UnderscoreEscapingWithSuffixes
+
+storage:
+  tsdb:
+    # Several processes report on their own schedules, so points may arrive a little late.
+    out_of_order_time_window: 10m
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

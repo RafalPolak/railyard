@@ -5,6 +5,7 @@ import scala.jdk.CollectionConverters._
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
 import org.apache.spark.sql.{Column, DataFrame}
+import org.apache.spark.sql.functions
 import org.apache.spark.sql.functions._
 
 /** How bad it is when a check fails. */
@@ -38,6 +39,13 @@ object Check {
 
   /** Every value exists in a table of the reference data. */
   final case class References(column: String, table: String, key: String) extends Check
+
+  /** Nothing gets lost or appears from nowhere: per key, `sum` adds up to `equals`, give or take `within`.
+    *
+    * @param equals
+    *   a column that has the same value in all rows of a key
+    */
+  final case class Conservation(key: String, sum: String, equals: String, within: Double) extends Check
 
   /** An SQL condition that must hold for every row, for rules that fit nowhere else. */
   final case class Holds(condition: String) extends Check
@@ -79,10 +87,12 @@ object DataQuality {
         Check.Unique(columns, Option(node.get("where")).map(_.asText))
       case "in_range" =>
         Check.InRange(text("column"), node.required("min").asDouble, node.required("max").asDouble)
-      case "matches"    => Check.Matches(text("column"), text("regex"))
-      case "references" => Check.References(text("column"), text("table"), text("key"))
-      case "holds"      => Check.Holds(text("condition"))
-      case other        => throw new IllegalArgumentException(s"unknown check $other")
+      case "matches"      => Check.Matches(text("column"), text("regex"))
+      case "references"   => Check.References(text("column"), text("table"), text("key"))
+      case "conservation" =>
+        Check.Conservation(text("key"), text("sum"), text("equals"), node.required("within").asDouble)
+      case "holds" => Check.Holds(text("condition"))
+      case other   => throw new IllegalArgumentException(s"unknown check $other")
     }
     Rule(text("name"), check, Severity.of(text("severity")), node.path("tolerance").asDouble(0))
   }
@@ -134,6 +144,12 @@ object DataQuality {
     case Check.References(column, table, key) =>
       val known = lookup(table).select(col(key).as("known_key")).distinct()
       rows.where(col(column).isNotNull).join(known, col(column) === col("known_key"), "left_anti").count()
+    case Check.Conservation(key, sum, equals, within) =>
+      rows
+        .groupBy(key)
+        .agg(functions.sum(sum).as("total"), max(equals).as("expected"))
+        .where(abs(col("total") - col("expected")) > within)
+        .count()
     case perRow => throw new IllegalStateException(s"$perRow looks at single rows")
   }
 }

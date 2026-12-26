@@ -13,7 +13,7 @@ Trigger it with the form. The same scenario, dates, seed and faults always give 
 |---|---|
 | `normal_week` | Nothing, apart from the usual small faults |
 | `dst_weekend` | Clocks go forward on 2026-03-29. The golden scenario, with the default values |
-| `storm` | Snow in the east from the second evening |
+| `storm` | Snow in the east from the second evening, also for whoever asks the weather service |
 | `partner_outage` | Partner A is silent for twelve hours, then catches up |
 | `schema_drift` | Train running messages switch to schema v2 on the second day |
 

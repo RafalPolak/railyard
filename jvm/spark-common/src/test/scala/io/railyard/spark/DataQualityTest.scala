@@ -49,6 +49,22 @@ class DataQualityTest extends LakeSuite {
     check(rows(good, good, good))("id_unique").observed shouldBe "2 of 3 rows"
   }
 
+  test("what is split into parts has to add up again") {
+    val rules = DataQuality.rules("gold.parts")
+    rules.map(_.check) shouldBe Seq(
+      Check.Conservation("train", "seconds", "total", within = 60),
+      Check.Unique(Seq("train"), Some("seconds > 60"))
+    )
+    def broken(rows: DataFrame) =
+      DataQuality.evaluate("gold.parts", rows, rules, _ => locations).head.observed
+    val parts =
+      Seq(("A", 100.0, 160L), ("A", 59.0, 160L), ("B", 100.0, 100L)).toDF("train", "seconds", "total")
+    broken(parts) shouldBe "0 of 3 rows"
+    broken(parts.where("seconds > 60")) shouldBe "0 of 2 rows"
+    broken(parts.where("seconds < 60")) shouldBe "1 of 1 rows"
+    broken(parts.unionByName(parts)) shouldBe "2 of 6 rows"
+  }
+
   test("a tolerance allows a share of bad rows") {
     val halfBad = check(rows(good, good.copy(_1 = Some(2), _2 = Some(99))))("track_exists")
     halfBad.passed shouldBe true

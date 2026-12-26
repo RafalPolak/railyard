@@ -41,6 +41,23 @@ SILVER: dict[str, Asset] = {
     }.items()
 }
 
+#: Audited results. Their events carry ``affected_dates`` too.
+GOLD: dict[str, Asset] = {
+    name: Asset(name=f"gold.{name}", uri=f"s3://railyard-lake/warehouse/gold/{table}")
+    for name, table in {
+        "yard_dwell": "yard_dwell_daily",
+        "train_otp": "train_otp_daily",
+        "delay_attribution": "delay_attribution_daily",
+    }.items()
+}
+
 ALL: dict[str, Asset] = {
-    asset.name: asset for asset in (*REFERENCE.values(), INBOX, *LANDING.values(), *SILVER.values())
+    asset.name: asset
+    for asset in (
+        *REFERENCE.values(),
+        INBOX,
+        *LANDING.values(),
+        *SILVER.values(),
+        *GOLD.values(),
+    )
 }

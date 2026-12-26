@@ -5,6 +5,8 @@
 | What | Address | Login |
 |---|---|---|
 | Airflow | <http://localhost:8080> | `admin`, `AIRFLOW_ADMIN_PASSWORD` in `.env` |
+| Dashboards (Grafana, only with `just up-all`) | <http://localhost:3000> | `admin`, `GRAFANA_ADMIN_PASSWORD` |
+| Lineage (Marquez, only with `just up-all`) | <http://localhost:3001> | none |
 | Alert mails (Mailpit) | <http://localhost:8025> | none |
 | Warehouse (Postgres) | `localhost:15432/warehouse` | `warehouse`, `WAREHOUSE_PASSWORD` |
 | Object store (S3) | <http://localhost:8333> | `S3_ACCESS_KEY`, `S3_SECRET_KEY` |
@@ -33,6 +35,12 @@ Ports listen on 127.0.0.1 only. Change them in `.env`.
 | You want to read everything again | `DELETE FROM ops.watermarks WHERE pipeline = '...'`. Nothing is doubled |
 | A Spark task fails with *there are no locations yet* | Trigger `ry02_reference_data` first |
 | A `dq` task is red | `SELECT * FROM ops.dq_results WHERE NOT passed ORDER BY checked_at DESC`. The data is in silver, but consumers were not told |
+| An `audit` task is red | Nothing wrong was published, dashboards show the last good figures. The task names the check. The draft is still there: `SELECT * FROM lake.gold.<table>.refs` shows its name, `lake.gold.<table>.branch_<name>` its rows |
+| `publish` fails: *not an ancestor* | Something else has changed the table since the draft was made. Clear the run from its first job |
+| Dashboards show nothing | *Yard* and *Network* open on the days of the default scenario. Choose your days at the top right |
+| Dashboards show wrong or old figures, gold is right | They are copies. Trigger `ry12` or `ry13` with *Days to compute again* |
+| An alarm of `ry15` every twelve hours | It is still true. Repair the cause, or correct the expectation in `airflow/dags/config/slos.yaml`. After a simulated scenario nothing new arrives, so the data gets old: pause `ry15` if that bothers you |
+| `run "just init" again` | A new version needs new passwords. `just init` adds them and leaves the others alone |
 | A job fails with exit code 137 | The container ran out of memory: raise `mem_limit` in `task_groups/ingest.py`, or give WSL more memory |
 | `lake-check` fails on a stack you have played with | It expects only the golden scenario for its days. `just reset` (**deletes all data**), `just up`, `just e2e` |
 | `theGoldenScenarioIsStillTheSame` fails | The simulator's output changed. If you meant it: `just golden`, and commit the new checksums |

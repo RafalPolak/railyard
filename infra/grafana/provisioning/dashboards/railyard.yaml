@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: railyard
+    folder: Railyard
+    type: file
+    # The files are the truth. Try things out in Grafana, then export the JSON to infra/grafana/dashboards.
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

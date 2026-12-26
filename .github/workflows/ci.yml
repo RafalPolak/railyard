@@ -26,6 +26,7 @@ jobs:
         run: |
           python3 scripts/init_env.py
           docker compose --profile streaming --profile e2e config --quiet
+          docker compose --env-file .env --env-file infra/full.env --profile streaming --profile observability --profile lineage config --quiet
           docker compose -f compose.yaml -f compose.ci.yaml --profile streaming config --quiet
 
   python:

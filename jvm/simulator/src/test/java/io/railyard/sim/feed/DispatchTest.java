@@ -20,6 +20,7 @@ class DispatchTest {
         return switch (item) {
             case FeedItem.Message message -> "train-running.v" + message.schemaVersion();
             case FeedItem.RowChange change -> "tms.schema";
+            case FeedItem.WeatherAnswer answer -> "weather.open-meteo-hourly";
             case FeedItem.RemoteFile file -> {
                 String name = file.path().substring(file.path().lastIndexOf('/') + 1);
                 yield switch (name.substring(0, 4)) {
@@ -43,6 +44,9 @@ class DispatchTest {
                 case FeedItem.Message message -> content = message.value();
                 case FeedItem.RowChange change -> {
                     continue; // The database checks these itself: see FleetTest
+                }
+                case FeedItem.WeatherAnswer answer -> {
+                    continue; // An answer with gaps to fill in: see WeatherTest
                 }
             }
             Contract contract = contracts.computeIfAbsent(contractOf(item), Contract::named);

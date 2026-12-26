@@ -53,7 +53,7 @@ def test_the_order_repeats_the_form():
         "start_date": "2026-03-27",
         "days": 3,
         "seed": 42,
-        "targets": ["registry", "ftp_a", "ftp_b", "sftp", "kafka", "tms"],
+        "targets": ["registry", "ftp_a", "ftp_b", "sftp", "kafka", "tms", "weather"],
     }
     assert scenarios.build_order(FORM | {"fault_profile": "none"}, "r")["fault_profile"] == "none"
 

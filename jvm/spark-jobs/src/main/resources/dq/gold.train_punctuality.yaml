@@ -1,0 +1,4 @@
+- { name: train_is_unique, type: unique, columns: [train_uid], severity: BLOCKING }
+- { name: outcome_fits_the_facts, type: holds, severity: BLOCKING, condition: "(outcome = 'RAN') = (actual_arrival_ts IS NOT NULL) OR outcome = 'CANCELLED'" }
+# Trains that are still under way are normal, a day full of them is not.
+- { name: trains_have_an_outcome, type: holds, severity: WARN, tolerance: 0.2, condition: "outcome <> 'UNKNOWN'" }

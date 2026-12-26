@@ -54,6 +54,12 @@ class Airflow:
             for state in ("running", "queued")
         )
 
+    def wait_until_idle(self, dag_ids: list[str], timeout: int = 600) -> None:
+        deadline = time.monotonic() + timeout
+        while not self.idle(dag_ids):
+            assert time.monotonic() < deadline, f"{dag_ids} still busy after {timeout}s"
+            time.sleep(3)
+
     def pause_when_idle(self, dag_ids: list[str], timeout: int = 180) -> None:
         """A paused DAG does not finish its runs either, so wait for the right moment."""
         deadline = time.monotonic() + timeout

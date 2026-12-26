@@ -1,0 +1,5 @@
+# Conservation: the causes of a train's delay add up to its delay, to the minute.
+- { name: every_second_has_one_cause, type: conservation, key: train_uid, sum: seconds, equals: train_gained_s, within: 60, severity: BLOCKING }
+- { name: parts_are_positive, type: holds, severity: BLOCKING, condition: "seconds >= 0" }
+- { name: most_delays_are_explained, type: holds, severity: WARN, tolerance: 0.4, condition: "cause_group <> 'UNATTRIBUTED' OR seconds < 180" }
+- { name: chains_have_a_start, type: holds, severity: WARN, tolerance: 0.1, condition: "cause_group <> 'SECONDARY'" }

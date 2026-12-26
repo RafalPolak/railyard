@@ -27,7 +27,10 @@ trait LakeSuite extends AnyFunSuite with Matchers with BeforeAndAfterEach {
 
   override protected def beforeEach(): Unit = {
     super.beforeEach()
-    for (namespace <- List("bronze", "silver", "audit") if spark.catalog.databaseExists(s"lake.$namespace")) {
+    for (
+      namespace <- List("bronze", "silver", "gold", "audit")
+      if spark.catalog.databaseExists(s"lake.$namespace")
+    ) {
       spark.catalog.listTables(s"lake.$namespace").collect().foreach { table =>
         spark.sql(s"DROP TABLE lake.$namespace.${table.name} PURGE")
       }

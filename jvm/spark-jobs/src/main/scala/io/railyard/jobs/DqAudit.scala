@@ -2,7 +2,7 @@ package io.railyard.jobs
 
 import scala.jdk.CollectionConverters._
 
-import io.railyard.spark.{CheckResult, DataQuality, JobContext, JobResult, LakeConfig, SparkJob}
+import io.railyard.spark.{CheckResult, DataQuality, JobContext, JobResult, LakeConfig, Lineage, SparkJob}
 import org.apache.spark.sql.DataFrame
 import org.apache.spark.sql.functions._
 
@@ -21,7 +21,7 @@ object DqAudit extends SparkJob {
     Tables.WagonEvent.name -> "event_ts",
     Tables.DelayReport.name -> "service_date",
     Tables.TrainPassing.name -> "service_date"
-  )
+  ) ++ GoldTables.DayOf
 
   private val Bronze = Seq(Tables.Timetables, Tables.WagonEvents, Tables.DelayReports)
 
@@ -49,7 +49,13 @@ object DqAudit extends SparkJob {
   }
 
   private def changedDays(context: JobContext, dataset: String): DataFrame = {
-    val rows = context.spark.table(s"${LakeConfig.Catalog}.$dataset")
+    // Gold is audited before anybody can see it: on the branch of this run.
+    val rows = Tables.Gold.find(_.name == dataset) match {
+      case Some(gold) => gold.readDraft(context.spark, context.args.branch)
+      case None       =>
+        Lineage.reads(LakeConfig.Catalog, dataset)
+        context.spark.table(s"${LakeConfig.Catalog}.$dataset")
+    }
     val days = context.args.params.path("affected_dates").elements().asScala.map(_.asText).toSeq
     if (days.isEmpty) rows else rows.where(to_date(col(DateColumn(dataset))).isin(days: _*))
   }
