@@ -2,5 +2,6 @@
   "ftp_partner_a": { "slots": 2, "description": "Connections that partner A's server allows us", "include_deferred": false },
   "ftp_partner_b": { "slots": 2, "description": "Connections that partner B's server allows us", "include_deferred": false },
   "sftp_infra_manager": { "slots": 1, "description": "The infrastructure manager allows one", "include_deferred": false },
-  "spark_jobs": { "slots": 2, "description": "Spark containers at the same time: each takes about 2 GB", "include_deferred": false }
+  "spark_jobs": { "slots": 2, "description": "Spark containers at the same time: each takes about 2 GB", "include_deferred": false },
+  "weather_api": { "slots": 2, "description": "The free weather service asks for moderation", "include_deferred": false }
 }

@@ -71,6 +71,10 @@ sql query:
 golden:
     {{tools}} run --rm jvm gradle --console=plain :simulator:updateGolden
 
+# Load past intervals of a DAG: just backfill ry09_weather_enrichment 2026-03-27T00:05 2026-03-29T23:05
+backfill dag from to:
+    {{stack}} exec airflow-scheduler airflow backfill create --dag-id {{dag}} --from-date {{from}} --to-date {{to}} --max-active-runs 3
+
 # All unit and DAG tests with their coverage gates
 test: test-scripts test-py test-jvm
 

@@ -35,6 +35,9 @@ SILVER: dict[str, Asset] = {
         "schedule_effective": "schedule_effective",
         "wagon_events": "wagon_event",
         "delay_reports": "delay_report",
+        "weather_hourly": "weather_hourly",
+        "dim_wagon": "dim_wagon",
+        "train_running": "train_running",
     }.items()
 }
 

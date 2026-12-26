@@ -38,23 +38,30 @@ def connections(monkeypatch):
     monkeypatch.setenv("AIRFLOW_CONN_LAKE_CATALOG", postgres.format("iceberg", "iceberg_catalog"))
     monkeypatch.setenv("AIRFLOW_CONN_WAREHOUSE", postgres.format("warehouse", "warehouse"))
     store = {"endpoint_url": "http://seaweedfs:8333", "region_name": "us-east-1"}
+    monkeypatch.setenv("AIRFLOW_CONN_LEGACY_TMS", postgres.format("tms", "tms"))
+    kafka = {"conn_type": "kafka", "extra": {"bootstrap.servers": "kafka:9092"}}
+    monkeypatch.setenv("AIRFLOW_CONN_KAFKA_DEFAULT", json.dumps(kafka))
     monkeypatch.setenv(
         "AIRFLOW_CONN_OBJECT_STORE",
         json.dumps({"conn_type": "aws", "login": "key", "password": "s3-secret", "extra": store}),
     )
 
 
-def operator():
+def operator(**kwargs):
     return RailyardJobOperator(
-        task_id="t", job="bronze-load", image_name="spark-jobs", params_for_job={"work": "s3://x"}
+        task_id="t",
+        job="bronze-load",
+        image_name="spark-jobs",
+        params_for_job={"work": "s3://x"},
+        **kwargs,
     )
 
 
-def run(outcome):
+def run(outcome, **kwargs):
     """Runs the operator with a container that prints lines or fails."""
     raises = isinstance(outcome, Exception)
     behaviour = {"side_effect": outcome} if raises else {"return_value": outcome}
-    task = operator()
+    task = operator(**kwargs)
     with (
         mock.patch.object(DockerOperator, "execute", **behaviour),
         mock.patch.object(job, "Registry") as registry,
@@ -84,6 +91,19 @@ def test_the_job_gets_its_orders_and_secrets_separately():
     assert "secret" not in str(task.command) + str(task.environment)
     assert result["rows_out"] == 2
     booked.assert_called_once_with("d/r/g.t/2", "bronze-load", 0, json.loads(OK))
+
+
+def test_only_a_job_that_reads_a_source_gets_its_secrets():
+    assert not [
+        name for name in run([OK])[0]._private_environment if name.startswith(("TMS", "KAFKA"))
+    ]
+    fleet = run([OK], source="legacy_tms")[0]._private_environment
+    assert fleet["TMS_JDBC_URL"] == "jdbc:postgresql://warehouse-postgres:5432/tms"
+    assert fleet["TMS_PASSWORD"] == "tms-secret"
+    assert (
+        run([OK], source="kafka_default")[0]._private_environment["KAFKA_BOOTSTRAP"] == "kafka:9092"
+    )
+    assert isinstance(run([OK], source="ftp_partner_a")[1], Exception)
 
 
 def test_the_result_is_found_in_any_kind_of_output():

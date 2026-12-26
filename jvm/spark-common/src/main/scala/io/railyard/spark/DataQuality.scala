@@ -28,7 +28,11 @@ sealed trait Check
 
 object Check {
   final case class NotNull(column: String) extends Check
-  final case class Unique(columns: Seq[String]) extends Check
+
+  /** @param where
+    *   an SQL condition, to look only at some of the rows
+    */
+  final case class Unique(columns: Seq[String], where: Option[String] = None) extends Check
   final case class InRange(column: String, min: Double, max: Double) extends Check
   final case class Matches(column: String, regex: String) extends Check
 
@@ -70,7 +74,9 @@ object DataQuality {
     def text(name: String): String = node.required(name).asText
     val check = text("type") match {
       case "not_null" => Check.NotNull(text("column"))
-      case "unique"   => Check.Unique(node.required("columns").elements().asScala.map(_.asText).toSeq)
+      case "unique"   =>
+        val columns = node.required("columns").elements().asScala.map(_.asText).toSeq
+        Check.Unique(columns, Option(node.get("where")).map(_.asText))
       case "in_range" =>
         Check.InRange(text("column"), node.required("min").asDouble, node.required("max").asDouble)
       case "matches"    => Check.Matches(text("column"), text("regex"))
@@ -122,8 +128,9 @@ object DataQuality {
   }
 
   private def acrossRows(rows: DataFrame, check: Check, lookup: String => DataFrame): Long = check match {
-    case Check.Unique(columns) =>
-      rows.count() - rows.select(columns.map(col): _*).distinct().count()
+    case Check.Unique(columns, where) =>
+      val some = where.fold(rows)(rows.where)
+      some.count() - some.select(columns.map(col): _*).distinct().count()
     case Check.References(column, table, key) =>
       val known = lookup(table).select(col(key).as("known_key")).distinct()
       rows.where(col(column).isNotNull).join(known, col(column) === col("known_key"), "left_anti").count()

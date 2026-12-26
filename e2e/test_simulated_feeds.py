@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -100,10 +101,14 @@ def test_a_bad_order_does_not_even_start(airflow):
     assert error.value.response.status_code == 400
 
 
+def injected_faults() -> list[dict[str, str]]:
+    truth = read_s3("railyard-truth", ["dst_weekend/faults.csv"])["dst_weekend/faults.csv"]
+    return list(csv.DictReader(io.StringIO(truth.decode())))
+
+
 def broken_files() -> set[tuple[str, str]]:
     """Source and path of the files that the simulator has spoiled on purpose."""
-    truth = read_s3("railyard-truth", ["dst_weekend/faults.csv"])["dst_weekend/faults.csv"]
-    faults = list(csv.DictReader(io.StringIO(truth.decode())))
+    faults = injected_faults()
     broken = {
         (SOURCES[row["target"]], row["subject"])
         for row in faults
@@ -163,3 +168,84 @@ def test_every_file_ends_where_it_belongs(golden_scenario, airflow, warehouse):
 
 def test_the_partner_hears_about_broken_files(golden_scenario):
     assert mails("files refused")
+
+
+def watermark(warehouse, pipeline: str) -> dict:
+    warehouse.execute("SELECT value FROM ops.watermarks WHERE pipeline = %s", (pipeline,))
+    row = warehouse.fetchone()
+    return row[0] if row else {}
+
+
+def test_every_train_running_message_is_read(golden_scenario, airflow, warehouse, kafka):
+    dead = kafka.messages("train-running.dlq")
+    kafka.send("train-running.v1", b'{"message_id": "cut off', schema_version=1)
+    # A scheduled run may have been here first, so only the result counts.
+    assert airflow.run("ry11_train_running_stream", timeout=400)[1] == "success"
+    read = watermark(warehouse, "ry11_train_running")["next_offsets"]
+    assert sum(read.values()) == kafka.messages("train-running.v1")
+    assert kafka.messages("train-running.dlq") > dead
+    assert mails("trains with a sudden delay")
+
+    _, state, tasks = airflow.run("ry11_train_running_stream", timeout=300)
+    assert (state, tasks["stream_to_bronze"], tasks["dq"]) == ("success", "skipped", "skipped")
+
+
+def test_a_wagon_comes_and_goes(golden_scenario, airflow, warehouse, fleet_database):
+    """First the fleet plus one more wagon, then the look for wagons that have disappeared."""
+    dag_id = "ry10_wagon_fleet_scd2"
+    wagon = str(time.time_ns())[:12]
+    fleet_database.execute(
+        "INSERT INTO tms.wagon VALUES (%s, 'Eanos', 66.5, '2026-01-01T00:00:00Z', now())", (wagon,)
+    )
+    _, state, tasks = airflow.run(dag_id, timeout=400)
+    assert (state, tasks["commit_watermark"]) == ("success", "success")
+    assert set(watermark(warehouse, "ry10_wagon_fleet")) == {
+        "wagon",
+        "wagon_keeper",
+        "maintenance_status",
+    }
+
+    fleet_database.execute("DELETE FROM tms.wagon WHERE wagon_no = %s", (wagon,))
+    run_id, state, tasks = airflow.run(dag_id, timeout=400, reconcile=True)
+    assert (state, tasks["reconcile_deletes"]) == ("success", "success")
+    warehouse.execute(
+        "SELECT rows_out FROM ops.job_runs WHERE job = 'fleet-reconcile' AND job_run_id LIKE %s",
+        (f"{dag_id}/{run_id}/%",),
+    )
+    assert warehouse.fetchone()[0] >= 1
+
+
+def test_past_weather_is_loaded_with_a_backfill(golden_scenario, airflow, warehouse):
+    """Three hours around the clock change of the golden scenario."""
+    dag_id = "ry09_weather_enrichment"
+    window = {"from_date": "2026-03-29T00:05:00Z", "to_date": "2026-03-29T02:05:00Z"}
+    order = {"dag_id": dag_id, "max_active_runs": 3, "reprocess_behavior": "completed", **window}
+    backfill = airflow.call("POST", "backfills", json=order)["id"]
+    deadline = time.monotonic() + 400
+    while airflow.call("GET", f"backfills/{backfill}")["completed_at"] is None:
+        assert time.monotonic() < deadline, "the backfill does not end"
+        time.sleep(3)
+    runs = airflow.call("GET", f"dags/{dag_id}/dagRuns", params={"run_type": "backfill"})[
+        "dag_runs"
+    ]
+    mine = [
+        run
+        for run in runs
+        if run["logical_date"][:13] in ("2026-03-29T00", "2026-03-29T01", "2026-03-29T02")
+    ]
+    assert [run["state"] for run in mine] == ["success"] * 3
+    warehouse.execute(
+        "SELECT sum(rows_out) FROM ops.job_runs "
+        "WHERE job = 'weather-silver' AND job_run_id LIKE ANY(%s)",
+        ([f"{dag_id}/{run['dag_run_id']}/%" for run in mine],),
+    )
+    assert warehouse.fetchone()[0] >= 3 * 14  # 15 locations, one of which may be missing
+
+
+def test_nothing_failed_on_the_way(airflow):
+    """Also the runs that nobody has asked for, such as those right after the stack has started."""
+    since = datetime.now(UTC) - timedelta(minutes=20)
+    failed = airflow.call(
+        "GET", "dags/~/dagRuns", params={"state": "failed", "start_date_gte": since.isoformat()}
+    )
+    assert [run["dag_run_id"] for run in failed["dag_runs"]] == []

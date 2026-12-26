@@ -9,7 +9,8 @@
     "ftp_b" : 321,
     "kafka" : 650,
     "registry" : 6,
-    "sftp" : 15
+    "sftp" : 15,
+    "tms" : 4608
   },
   "truth" : {
     "trains" : 180,

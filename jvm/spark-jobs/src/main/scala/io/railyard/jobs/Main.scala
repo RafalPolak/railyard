@@ -6,7 +6,20 @@ import io.railyard.spark.{JobRunner, SparkJob}
 object Main {
 
   val jobs: Seq[SparkJob] =
-    Seq(BronzeLoad, TimetableSilver, ScheduleEffective, WagonEventsSilver, DelayReportsSilver, DqAudit)
+    Seq(
+      BronzeLoad,
+      TimetableSilver,
+      ScheduleEffective,
+      WagonEventsSilver,
+      DelayReportsSilver,
+      WeatherSilver,
+      FleetExtract,
+      FleetScd2,
+      FleetReconcile,
+      TrainRunningStream,
+      TrainRunningSilver,
+      DqAudit
+    )
 
   def main(args: Array[String]): Unit =
     sys.exit(new JobRunner(jobs, JobRunner.lakeContext).run(args.toSeq, sys.env, System.out))

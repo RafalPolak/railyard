@@ -31,7 +31,7 @@ def docker_url() -> str:
 
 def docker_network() -> str:
     """The Compose network that job containers join. Compose names it after the project."""
-    return os.environ.get("RAILYARD_DOCKER_NETWORK", "railyard_platform")
+    return os.environ.get("RAILYARD_DOCKER_NETWORK", "railyard_jobs")
 
 
 def job_image(name: str) -> str:

@@ -2,7 +2,7 @@
 #   development: compose.override.yaml adds both (Compose loads it automatically)
 #   CI:          docker compose -f compose.yaml -f compose.ci.yaml ...
 #
-# The project name is fixed because job containers join the network by name (railyard_platform).
+# The project name is fixed because job containers join the network by name (railyard_jobs).
 name: railyard
 
 x-airflow: &airflow
@@ -41,8 +41,8 @@ x-airflow: &airflow
       {"conn_type": "smtp", "host": "mailpit", "port": 1025,
        "extra": {"disable_tls": true, "disable_ssl": true, "from_email": "signalbox@railyard.test"}}
     RAILYARD_STREAMING_ENABLED: ${RAILYARD_STREAMING_ENABLED:-true}
-    # Job containers are started by Airflow, not by Compose, and join the platform by its name.
-    RAILYARD_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-railyard}_platform
+    # Job containers are started by Airflow, not by Compose, so they need the network by its name.
+    RAILYARD_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-railyard}_jobs
     RAILYARD_ALERT_EMAIL: ${ALERT_EMAIL:-yardmaster@railyard.test}
   volumes: &airflow-volumes
     # Shared so the API server can show the logs of tasks that ran in the scheduler.
@@ -181,7 +181,7 @@ services:
     volumes:
       - warehouse-db:/var/lib/postgresql/data
       - ./infra/postgres/warehouse:/docker-entrypoint-initdb.d:ro
-    networks: [platform]
+    networks: [platform, jobs]
     healthcheck: *pg-health
 
   db-migrate:
@@ -213,7 +213,7 @@ services:
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?}
       AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?}
     volumes: ["seaweedfs-data:/data"]
-    networks: [platform]
+    networks: [platform, jobs]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/healthz || exit 1"]
       interval: 15s
@@ -278,6 +278,8 @@ services:
       SIM_SFTP_KNOWN_HOSTS: /known-hosts/known_hosts
       SFTP_INFRA_MANAGER_PASSWORD: ${SFTP_INFRA_MANAGER_PASSWORD:?}
       SIM_KAFKA_BOOTSTRAP: kafka:9092
+      SIM_TMS_URL: jdbc:postgresql://legacy-tms-postgres:5432/tms
+      LEGACY_TMS_PASSWORD: ${LEGACY_TMS_PASSWORD:?}
       SIM_S3_URL: http://seaweedfs:8333
       SIM_TRUTH_BUCKET: railyard-truth
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
@@ -288,6 +290,7 @@ services:
       ftp: { condition: service_healthy }
       sftp: { condition: service_healthy }
       seaweedfs: { condition: service_healthy }
+      legacy-tms-postgres: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
       interval: 15s
@@ -303,8 +306,11 @@ services:
       POSTGRES_USER: tms
       POSTGRES_PASSWORD: ${LEGACY_TMS_PASSWORD:?}
       POSTGRES_DB: tms
-    volumes: ["legacy-tms-db:/var/lib/postgresql/data"]
-    networks: [sources]
+    volumes:
+      - legacy-tms-db:/var/lib/postgresql/data
+      # A legacy database has its tables long before we come. Only run when the volume is new.
+      - ./contracts/tms/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    networks: [sources, jobs]
     healthcheck: *pg-health
 
   wiremock:
@@ -340,7 +346,7 @@ services:
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
     volumes: ["kafka-data:/var/lib/kafka/data"]
-    networks: [sources]
+    networks: [sources, jobs]
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 30s
@@ -385,6 +391,7 @@ services:
       AIRFLOW_URL: http://airflow-apiserver:8080
       AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?}
       WAREHOUSE_DSN: postgresql://warehouse:${WAREHOUSE_PASSWORD:?}@warehouse-postgres:5432/warehouse
+      LEGACY_TMS_DSN: postgresql://tms:${LEGACY_TMS_PASSWORD:?}@legacy-tms-postgres:5432/tms
       MAILPIT_URL: http://mailpit:8025
       WIREMOCK_URL: http://wiremock:8080
       S3_URL: http://seaweedfs:8333
@@ -420,6 +427,8 @@ services:
 networks:
   platform:
   sources:
+  # What job containers may reach: the lake, the warehouse, and the two sources that they read directly.
+  jobs:
   docker-api:
     internal: true
 

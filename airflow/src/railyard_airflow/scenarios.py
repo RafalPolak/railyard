@@ -13,7 +13,7 @@ from airflow.sdk.exceptions import AirflowException, AirflowFailException
 #: Must match the files in sim/scenarios; a test compares them.
 SCENARIOS = ["normal_week", "dst_weekend", "storm", "partner_outage", "schema_drift"]
 FAULT_PROFILES = ["none", "mild", "harsh"]
-TARGETS = ["registry", "ftp_a", "ftp_b", "sftp", "kafka"]
+TARGETS = ["registry", "ftp_a", "ftp_b", "sftp", "kafka", "tms"]
 FROM_SCENARIO = "as the scenario says"
 
 

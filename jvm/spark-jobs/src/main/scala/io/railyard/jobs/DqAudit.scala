@@ -19,7 +19,8 @@ object DqAudit extends SparkJob {
   private val DateColumn = Map(
     Tables.ScheduleEffective.name -> "service_date",
     Tables.WagonEvent.name -> "event_ts",
-    Tables.DelayReport.name -> "service_date"
+    Tables.DelayReport.name -> "service_date",
+    Tables.TrainPassing.name -> "service_date"
   )
 
   private val Bronze = Seq(Tables.Timetables, Tables.WagonEvents, Tables.DelayReports)

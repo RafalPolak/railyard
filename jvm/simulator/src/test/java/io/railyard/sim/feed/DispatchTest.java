@@ -19,6 +19,7 @@ class DispatchTest {
     private static String contractOf(FeedItem item) {
         return switch (item) {
             case FeedItem.Message message -> "train-running.v" + message.schemaVersion();
+            case FeedItem.RowChange change -> "tms.schema";
             case FeedItem.RemoteFile file -> {
                 String name = file.path().substring(file.path().lastIndexOf('/') + 1);
                 yield switch (name.substring(0, 4)) {
@@ -36,10 +37,14 @@ class DispatchTest {
         Map<String, Contract> contracts = new HashMap<>();
         List<String> found = new ArrayList<>();
         for (FeedItem item : dispatch.items()) {
-            byte[] content = switch (item) {
-                case FeedItem.RemoteFile file -> file.content();
-                case FeedItem.Message message -> message.value();
-            };
+            byte[] content;
+            switch (item) {
+                case FeedItem.RemoteFile file -> content = file.content();
+                case FeedItem.Message message -> content = message.value();
+                case FeedItem.RowChange change -> {
+                    continue; // The database checks these itself: see FleetTest
+                }
+            }
             Contract contract = contracts.computeIfAbsent(contractOf(item), Contract::named);
             contract.violations(content).forEach(problem -> found.add(contractOf(item) + ": " + problem));
         }

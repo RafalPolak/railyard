@@ -13,7 +13,9 @@ public enum Target {
     /** The infrastructure manager's timetables and delay reports, SFTP. */
     SFTP,
     /** Train running messages. */
-    KAFKA;
+    KAFKA,
+    /** The operator's legacy fleet database. */
+    TMS;
 
     @Override
     public String toString() {

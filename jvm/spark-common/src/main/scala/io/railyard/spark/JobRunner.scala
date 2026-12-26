@@ -61,6 +61,6 @@ object JobRunner {
       case (builder, (key, value)) =>
         builder.config(key, value)
     }
-    JobContext(session.getOrCreate(), args, Landing.s3(lake), Reference.warehouse(env))
+    JobContext(session.getOrCreate(), args, Landing.s3(lake), Reference.warehouse(env), env)
   }
 }

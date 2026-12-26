@@ -22,6 +22,9 @@ trait LakeSuite extends AnyFunSuite with Matchers with BeforeAndAfterEach {
   /** Table name to its rows. Tests fill it with what ry02 would have loaded. */
   protected def reference: Map[String, DataFrame] = Map.empty
 
+  /** What the container would get in its environment. */
+  protected def settings: Map[String, String] = Map.empty
+
   override protected def beforeEach(): Unit = {
     super.beforeEach()
     for (namespace <- List("bronze", "silver", "audit") if spark.catalog.databaseExists(s"lake.$namespace")) {
@@ -44,7 +47,8 @@ trait LakeSuite extends AnyFunSuite with Matchers with BeforeAndAfterEach {
       spark,
       JobArgs("test", "dag/run/task/1", asOf, node),
       new Landing("org.apache.iceberg.hadoop.HadoopFileIO", Map.empty),
-      new Reference { override def table(spark: SparkSession, name: String): DataFrame = tables(name) }
+      new Reference { override def table(spark: SparkSession, name: String): DataFrame = tables(name) },
+      settings
     )
   }
 

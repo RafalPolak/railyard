@@ -7,6 +7,17 @@ dependencies {
     implementation(project(":domain"))
     implementation(project(":parsers"))
     implementation(project(":spark-common"))
+    // Not part of the Spark image, so it travels with our jars. What Spark has already stays out.
+    implementation(libs.spark.kafka) {
+        for (inSpark in listOf("scala-library", "scala-parallel-collections_2.13", "spark-tags_2.13", "jsr305")) {
+            exclude(module = inSpark)
+        }
+        for (group in listOf("org.apache.hadoop", "org.lz4", "org.xerial.snappy", "com.github.luben", "org.slf4j")) {
+            exclude(group = group)
+        }
+    }
+    testImplementation(libs.embedded.kafka)
+    testImplementation(libs.h2)
     testImplementation(testFixtures(project(":spark-common")))
     // The simulator knows the truth. It brings a newer Jackson than Spark accepts, hence the enforced version.
     testImplementation(project(":simulator")) {

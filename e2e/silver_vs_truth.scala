@@ -62,8 +62,32 @@ object Check {
     println(s"delays: ${found.size} in silver, ${real.size} in truth")
     Seq(check("after all corrections the right cause is blamed", (real diff found) ++ (found diff real)))
   }
+
+  def running(): Seq[Boolean] = {
+    val real = truth("train_running").map { row =>
+      val delay = if (row("event_type") == "CANCELLED") None else Some(row("delay_s").toLong)
+      (row("train_uid"), row("location_id").toInt, row("event_type"), Instant.parse(row("actual_ts")), delay)
+    }.toSet
+    val found = spark.table("lake.silver.train_running")
+      .where($"service_date".between("2026-03-27", "2026-03-29"))
+      .select("train_uid", "location_id", "event_type", "actual_ts", "delay_s").as[(String, Int, String, Instant, Option[Long])].collect().toSet
+    println(s"passings: ${found.size} in silver, ${real.size} in truth")
+    Seq(check("every train passed when and as late as it really did", (real diff found) ++ (found diff real)))
+  }
+
+  def fleet(): Seq[Boolean] = {
+    // Wagons that were scrapped before anybody read the database have never existed for us.
+    val real = truth("fleet").filterNot(_("deleted").toBoolean).map { row =>
+      (row("wagon_no"), row("type_code"), row("payload_t").toDouble, row("keeper_code"), row("status"))
+    }.toSet
+    val found = spark.table("lake.silver.dim_wagon").where("is_current AND NOT is_deleted")
+      .select("wagon_no", "type_code", "payload_t", "keeper_code", "maintenance_status")
+      .as[(String, String, Double, String, String)].collect().toSet
+    println(s"fleet: ${found.size} wagons in silver, ${real.size} in truth")
+    Seq(check("every wagon is what it is, and nobody else is there", (real diff found) ++ (found diff real)))
+  }
 }
 
-val passed = (Check.wagons() ++ Check.trains() ++ Check.delays()).forall(identity)
+val passed = (Check.wagons() ++ Check.trains() ++ Check.delays() ++ Check.running() ++ Check.fleet()).forall(identity)
 println(if (passed) "\nLAKE CHECK PASSED" else "\nLAKE CHECK FAILED")
 System.exit(if (passed) 0 else 1)

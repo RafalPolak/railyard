@@ -47,6 +47,32 @@ class LakeTableTest extends LakeSuite {
     table("silver.events").select("wagon").as[String].collect().toSet shouldBe Set("B")
   }
 
+  test("synchronizing inserts, updates and deletes, but only within its scope") {
+    val key = Seq("wagon", "at")
+    val scope = Seq("A", "C").toDF("wagon")
+    events.insertNew(rows(("A", friday, "old"), ("A", saturday, "obsolete"), ("B", friday, "elsewhere")), key)
+    val wanted = rows(("A", friday, "new"), ("C", friday, null))
+    events.synchronize(wanted, key, scope)
+    val expected = Set(("A", friday, "new"), ("B", friday, "elsewhere"), ("C", friday, null))
+    def found = table("silver.events")
+      .as[(String, Instant, String)]
+      .collect()
+      .map(row => (row._1, row._2.toString, row._3))
+      .toSet
+    found shouldBe expected.map(row => (row._1, Instant.parse(row._2).toString, row._3))
+    events.synchronize(wanted, key, scope)
+    found should have size 3
+    events.synchronize(rows(), key, scope)
+    found.map(_._1) shouldBe Set("B")
+  }
+
+  test("an upsert never deletes") {
+    events.upsert(rows(("A", friday, "x"), ("B", friday, "x")), Seq("wagon", "at"))
+    events.upsert(rows(("A", friday, "y"), ("C", friday, "y")), Seq("wagon", "at"))
+    table("silver.events").select("wagon", "note").as[(String, String)].collect().toSet shouldBe
+      Set("A" -> "y", "B" -> "x", "C" -> "y")
+  }
+
   test("reading a table that nobody has written to gives no rows") {
     events.read(spark).count() shouldBe 0
   }

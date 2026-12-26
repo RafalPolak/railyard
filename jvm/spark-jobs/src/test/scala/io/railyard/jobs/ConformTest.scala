@@ -234,6 +234,12 @@ class ConformTest extends JobSuite {
       "schedule-effective",
       "wagon-events-silver",
       "delay-reports-silver",
+      "weather-silver",
+      "fleet-extract",
+      "fleet-scd2",
+      "fleet-reconcile",
+      "train-running-stream",
+      "train-running-silver",
       "dq-audit"
     )
   }

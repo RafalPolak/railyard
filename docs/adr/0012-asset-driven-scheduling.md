@@ -6,7 +6,7 @@
 Producers emit asset events, consumers schedule on them. No `ExternalTaskSensor` and no `TriggerDagRunOperator` chains.
 An event is a wake-up signal: consumers read pending work from the registry, never from the event alone.
 
-`ry11` consumes Kafka every 10 minutes with `Trigger.AvailableNow`. It does **not** use an `AssetWatcher`.
+`ry11` consumes Kafka every 10 minutes (how: ADR-0014). It does **not** use an `AssetWatcher`.
 
 ## Why not event-driven Kafka
 It works in Airflow 3.4 with `KafkaMessageQueueTrigger`, but each message becomes its own asset event and its own DAG

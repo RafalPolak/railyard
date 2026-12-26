@@ -2,20 +2,23 @@ package io.railyard.spark
 
 import java.time.LocalDate
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
 import com.fasterxml.jackson.databind.node.ObjectNode
 
 /** What a job reports on its last line. Counts and names only: data stays in the lake.
   *
   * @param affectedDates
   *   event dates whose content changed. Consumers recompute these days and no others
+  * @param details
+  *   what only this kind of job has to say, for example how far it has read
   */
 final case class JobResult(
     rowsIn: Long,
     rowsOut: Long,
     rowsRejected: Long = 0,
     affectedDates: Seq[LocalDate] = Nil,
-    checks: Seq[CheckResult] = Nil
+    checks: Seq[CheckResult] = Nil,
+    details: Map[String, JsonNode] = Map.empty
 ) {
 
   def blockingFailures: Seq[CheckResult] = checks.filter(c => !c.passed && c.severity == Severity.Blocking)
@@ -47,6 +50,7 @@ final case class JobResult(
           .put("expected", check.expected)
       }
     }
+    details.foreach { case (name, value) => node.set[ObjectNode](name, value) }
     node.put("duration_ms", durationMs)
     mapper.writeValueAsString(node)
   }

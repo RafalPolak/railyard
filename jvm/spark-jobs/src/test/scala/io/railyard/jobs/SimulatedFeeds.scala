@@ -16,10 +16,10 @@ import io.railyard.sim.model.Rng
 final case class Landed(name: String, sha256: String, uri: String, source: String, format: String)
 
 /** A simulated weekend on disk, as it would stand in the landing zone, and the truth about it. */
-final class SimulatedFeeds(faults: String) {
+final class SimulatedFeeds(faults: String, scenario: String = "dst_weekend") {
 
   private val dispatch: Dispatch =
-    Dispatch.prepare(new DispatchRequest("dst_weekend", LocalDate.of(2026, 3, 27), 3, 42, faults, null))
+    Dispatch.prepare(new DispatchRequest(scenario, LocalDate.of(2026, 3, 27), 3, 42, faults, null))
 
   private val directory: Path = Files.createTempDirectory(s"landing-$faults")
 
@@ -48,6 +48,16 @@ final class SimulatedFeeds(faults: String) {
       } else None
     }
     .distinctBy(_.sha256)
+
+  /** What the train describer sends, in the order in which it arrives. */
+  val messages: Seq[FeedItem.Message] = dispatch.items.asScala.toSeq.collect {
+    case message: FeedItem.Message => message
+  }
+
+  /** What the legacy application writes to its database. */
+  val rows: Seq[FeedItem.RowChange] = dispatch.items.asScala.toSeq.collect {
+    case change: FeedItem.RowChange => change
+  }
 
   def of(domain: String): Seq[Landed] = files.filter(file => Format.of(file.format).domain == domain)
 

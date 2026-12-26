@@ -1,6 +1,7 @@
 package io.railyard.spark
 
-import java.time.Instant
+import java.time.{Instant, LocalDate}
+import scala.jdk.CollectionConverters._
 import scala.util.Try
 
 import com.fasterxml.jackson.databind.{JsonNode, ObjectMapper}
@@ -17,6 +18,10 @@ final case class JobArgs(job: String, runId: String, asOf: Instant, params: Json
     Option(params.get(name))
       .map(_.asText)
       .getOrElse(throw new IllegalArgumentException(s"parameter $name is missing"))
+
+  /** A list of dates, as another job has reported it. Empty if there is none. */
+  def dates(name: String): Seq[LocalDate] =
+    params.path(name).elements().asScala.map(date => LocalDate.parse(date.asText)).toSeq
 }
 
 object JobArgs {

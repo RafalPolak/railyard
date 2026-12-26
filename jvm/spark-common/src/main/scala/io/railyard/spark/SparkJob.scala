@@ -14,4 +14,15 @@ trait SparkJob {
 }
 
 /** What a job may use. Tests pass a local session, a temporary lake and a handful of locations. */
-final case class JobContext(spark: SparkSession, args: JobArgs, landing: Landing, reference: Reference)
+final case class JobContext(
+    spark: SparkSession,
+    args: JobArgs,
+    landing: Landing,
+    reference: Reference,
+    settings: Map[String, String]
+) {
+
+  /** The address of a system, or a secret, from the environment of the container. */
+  def setting(name: String): String =
+    settings.getOrElse(name, throw new IllegalArgumentException(s"environment variable $name is missing"))
+}

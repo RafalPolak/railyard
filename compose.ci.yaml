@@ -1,4 +1,6 @@
 # CI: databases live in memory; no host ports, no source mounts (the images are what is tested).
 services:
   airflow-postgres: { tmpfs: [/var/lib/postgresql/data], volumes: !reset [] }
-  legacy-tms-postgres: { tmpfs: [/var/lib/postgresql/data], volumes: !reset [] }
+  legacy-tms-postgres:
+    tmpfs: [/var/lib/postgresql/data]
+    volumes: !override ["./contracts/tms/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro"]

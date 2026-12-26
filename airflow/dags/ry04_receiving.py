@@ -47,8 +47,9 @@ def receiving_dag(source: Source) -> None:
             outlet_events[assets.INBOX].extra = {"source": source.name, "new_files": new}
             return new
 
-        # Also after pure duplicates: they are no reason to leave the partner's outbox full.
-        @task(pool=source.name, trigger_rule="none_failed")
+        # Also after pure duplicates, when register_files is skipped: the outbox has to be cleared.
+        # But not after an empty server, when everything before is skipped.
+        @task(pool=source.name, trigger_rule="none_failed_min_one_success")
         def archive_remote(files: list[dict], dag_run=None) -> int:
             return receiving.archive(source, files, dag_run.run_after.date())
 

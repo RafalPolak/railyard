@@ -4,6 +4,8 @@
 assertj = "3.27.7"
 aws = "2.61.7"
 commons-net = "3.13.0"
+# In step with the Kafka client that Spark brings along
+embedded-kafka = "3.9.1"
 ftpserver = "1.2.1"
 h2 = "2.4.240"
 iceberg = "1.12.0"
@@ -16,6 +18,7 @@ junit = "6.1.3"
 kafka = "4.4.0"
 palantir = "2.103.0"
 picocli = "4.7.7"
+postgresql = "42.7.15"
 scala = "2.13.18"
 scalafmt = "3.11.5"
 scalatest = "3.2.20"
@@ -37,6 +40,7 @@ aws-bom = { module = "software.amazon.awssdk:bom", version.ref = "aws" }
 aws-s3 = { module = "software.amazon.awssdk:s3" }
 aws-url-connection = { module = "software.amazon.awssdk:url-connection-client" }
 commons-net = { module = "commons-net:commons-net", version.ref = "commons-net" }
+embedded-kafka = { module = "io.github.embeddedkafka:embedded-kafka_2.13", version.ref = "embedded-kafka" }
 ftpserver = { module = "org.apache.ftpserver:ftpserver-core", version.ref = "ftpserver" }
 h2 = { module = "com.h2database:h2", version.ref = "h2" }
 iceberg-spark = { module = "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13", version.ref = "iceberg" }
@@ -50,6 +54,7 @@ json-schema = { module = "com.networknt:json-schema-validator", version.ref = "j
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 kafka-clients = { module = "org.apache.kafka:kafka-clients", version.ref = "kafka" }
 picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
+postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
 scala-library = { module = "org.scala-lang:scala-library", version.ref = "scala" }
 scalatest = { module = "org.scalatest:scalatest_2.13", version.ref = "scalatest" }
 scalatest-runner = { module = "co.helmethair:scalatest-junit-runner", version.ref = "scalatest-runner" }
@@ -58,6 +63,7 @@ scalatestplus-scalacheck = { module = "org.scalatestplus:scalacheck-1-18_2.13", 
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 spark-jackson-yaml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml", version.ref = "spark-jackson" }
+spark-kafka = { module = "org.apache.spark:spark-sql-kafka-0-10_2.13", version.ref = "spark" }
 spark-sql = { module = "org.apache.spark:spark-sql_2.13", version.ref = "spark" }
 sshd-sftp = { module = "org.apache.sshd:sshd-sftp", version.ref = "sshd" }
 # Gradle plugins, as dependencies of build-logic

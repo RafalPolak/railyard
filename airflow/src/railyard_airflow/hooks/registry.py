@@ -84,6 +84,13 @@ DQ_RESULT = """
 """
 
 
+WATERMARK = """
+    INSERT INTO ops.watermarks (pipeline, value, updated_at, run_id) VALUES (%s, %s, now(), %s)
+    ON CONFLICT (pipeline) DO UPDATE SET
+        value = excluded.value, updated_at = excluded.updated_at, run_id = excluded.run_id
+"""
+
+
 class Registry:
     def __init__(self) -> None:
         from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -135,6 +142,18 @@ class Registry:
 
     def parsed(self, hashes: Sequence[str]) -> None:
         self._write([(PARSED, [(list(hashes),)])])
+
+    # --- Watermarks (ry10, ry11) ---------------------------------------------------------------
+
+    def watermark(self, pipeline: str) -> dict[str, Any]:
+        """How far the pipeline has read. Empty before the first good run."""
+        row = self.hook.get_first(
+            "SELECT value FROM ops.watermarks WHERE pipeline = %s", (pipeline,)
+        )
+        return dict(row[0]) if row else {}
+
+    def save_watermark(self, pipeline: str, value: Mapping[str, Any], run_id: str) -> None:
+        self._write([(WATERMARK, [(pipeline, json.dumps(value), run_id)])])
 
     # --- Jobs ----------------------------------------------------------------------------------
 

@@ -1,0 +1,6 @@
+- { name: version_is_unique, type: unique, columns: [wagon_no, valid_from], severity: BLOCKING }
+- { name: one_current_version_per_wagon, type: unique, columns: [wagon_no], where: is_current, severity: BLOCKING }
+- { name: only_the_current_version_is_open, type: holds, condition: "is_current = (valid_to IS NULL)", severity: BLOCKING }
+- { name: versions_have_a_duration, type: holds, condition: "valid_to > valid_from", severity: BLOCKING }
+- { name: type_is_known, type: references, column: type_code, table: ref.wagon_types, key: type_code, severity: WARN }
+- { name: keeper_is_known, type: references, column: keeper_code, table: ref.railway_undertakings, key: ru_code, severity: WARN }

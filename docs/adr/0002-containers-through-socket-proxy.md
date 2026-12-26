@@ -6,7 +6,7 @@
 Jobs are Java and Scala. They must be versioned, runnable without Airflow, and must not share its process.
 
 ## Decision
-`DockerOperator` starts one container per job on the `railyard_platform` network. It talks to `docker-socket-proxy`,
+`DockerOperator` starts one container per job on the `railyard_jobs` network (Phase 3; `railyard_platform` before). It talks to `docker-socket-proxy`,
 never to the raw socket, and only the scheduler can reach the proxy (internal network `docker-api`).
 Production replaces this with `KubernetesPodOperator`; the job contract (0007) stays the same.
 

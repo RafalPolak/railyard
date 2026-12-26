@@ -6,7 +6,10 @@ from contextlib import contextmanager
 from unittest import mock
 
 import pytest
-from airflow.providers.docker.exceptions import DockerContainerFailedException
+from airflow.providers.docker.exceptions import (
+    DockerContainerFailedException,
+    DockerContainerFailedSkipException,
+)
 from airflow.providers.docker.operators.docker import DockerOperator
 
 from railyard_airflow.hooks import remote
@@ -66,6 +69,9 @@ class Containers:
         self.s3 = s3
         self.runs = []
         self.failing = None
+        #: Jobs that find nothing to do, and what jobs report beyond the usual.
+        self.idle = set()
+        self.reports = {}
 
     def execute(self, operator, context):
         name, params = operator.command[0], json.loads(operator.command[-1])
@@ -74,11 +80,14 @@ class Containers:
             raise DockerContainerFailedException(
                 "Docker container failed: {'StatusCode': 20}", logs=[]
             )
+        if name in self.idle:
+            raise DockerContainerFailedSkipException("Docker container returned exit code 10.")
         result = {"status": "OK", "job": name, "rows_in": 1, "rows_out": 1}
         if name in ("classify", "validate"):
             result["counts"] = self.check(name, params)
         else:
             result["affected_dates"] = DATES
+        result |= self.reports.get(name, {})
         return ["log line", json.dumps(result)]
 
     def check(self, name, params):
@@ -108,6 +117,7 @@ def containers(s3):
     with (
         mock.patch.object(DockerOperator, "execute", autospec=True, side_effect=fake.execute),
         mock.patch("railyard_airflow.operators.job.job_environment", return_value={}),
+        mock.patch("railyard_airflow.operators.job.source_environment", return_value={}),
     ):
         yield fake
 
@@ -120,9 +130,9 @@ def mails():
 
 @pytest.fixture
 def run_dag(metadata_db, dagbag, warehouse, s3, containers, mails):
-    def run(dag_id):
+    def run(dag_id, **test_options):
         """State of the run, and per task its state(s): mapped tasks have several instances."""
-        dag_run = dagbag.dags[dag_id].test()
+        dag_run = dagbag.dags[dag_id].test(**test_options)
         states = {}
         for ti in dag_run.get_task_instances():
             states.setdefault(ti.task_id.split(".")[-1], set()).add(str(ti.state))

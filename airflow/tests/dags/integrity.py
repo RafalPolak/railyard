@@ -10,7 +10,8 @@ import ast
 import re
 from pathlib import Path
 
-CATCHUP_ALLOWED = {"ry09_weather_enrichment"}
+#: None so far. Past hours of an interval DAG are loaded with a backfill, when somebody asks for it.
+CATCHUP_ALLOWED: set[str] = set()
 WALL_CLOCK = {"now", "today", "utcnow", "time"}
 WALL_CLOCK_OWNERS = {"datetime", "date", "pendulum", "time"}
 METADATA_LOOKUPS = {("Variable", "get"), ("Connection", "get"), ("BaseHook", "get_connection")}

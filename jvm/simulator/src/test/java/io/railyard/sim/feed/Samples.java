@@ -63,6 +63,7 @@ public final class Samples {
                     case FeedItem.Message message ->
                         message.topic() + " " + message.key() + " v" + message.schemaVersion() + " "
                                 + message.availableAt() + " " + sha256(message.value());
+                    case FeedItem.RowChange change -> change.toString();
                 })
                 .toList();
     }

@@ -3,6 +3,11 @@
 import hashlib
 import json
 import re
+from unittest import mock
+
+from airflow.sdk.exceptions import AirflowSkipException
+
+from railyard_airflow.operators.remote_files import RemoteFilesSensor
 
 PARTNER_A = "ry04_receiving__ftp_partner_a"
 PARTNER_B = "ry04_receiving__ftp_partner_b"
@@ -75,6 +80,14 @@ def test_a_resent_file_is_booked_as_a_duplicate_and_wakes_nobody(run_dag, server
         ("outbox/a.xml", False),
         ("outbox/a_resent.xml", True),
     ]
+
+
+def test_an_empty_server_is_a_quiet_run(run_dag, server, warehouse):
+    # What a soft-failing sensor does when its time is up
+    with mock.patch.object(RemoteFilesSensor, "execute", side_effect=AirflowSkipException("empty")):
+        state, tasks = run_dag(PARTNER_A)
+    assert (state, set(tasks.values())) == ("success", {"skipped"})
+    assert warehouse("SELECT count(*) FROM ops.file_receipt") == [(0,)]
 
 
 def test_every_source_has_its_dag_and_pool(dagbag):

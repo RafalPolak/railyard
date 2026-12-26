@@ -33,11 +33,16 @@ public record Dispatch(
         items.addAll(TimetableFeed.items(world, sftp));
         items.addAll(DelayReportFeed.items(world, sftp));
         items.addAll(TrainRunningFeed.items(world, new Faults(rates, Target.KAFKA, request.seed(), injected)));
+        List<FeedItem.RowChange> fleet = FleetFeed.changes(world);
+        items.addAll(fleet);
         items.removeIf(item -> !request.targets().contains(item.target()));
         items.sort(Comparator.comparing(FeedItem::availableAt));
 
         return new Dispatch(
-                request, List.copyOf(items), Truth.files(world, injected), summary(request, world, items, injected));
+                request,
+                List.copyOf(items),
+                Truth.files(world, injected, fleet),
+                summary(request, world, items, injected));
     }
 
     private static Map<String, Object> summary(

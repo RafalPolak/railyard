@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 to 2 are implemented; what they changed is marked *(Phase 0)*, *(Phase 1)* and *(Phase 2)* |
+| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 to 3 are implemented; what they changed is marked *(Phase 0)* to *(Phase 3)* |
 | **Date** | 2026-12-18 |
 | **Scope** | Batch and micro-batch data platform for rail freight data (timetables, wagon movements, train running, delays) |
 | **Stack** | Apache Airflow 3.4 · Java 21 · Scala 2.13 / Apache Spark 4.1 · Apache Iceberg · FTP/SFTP · Kafka · PostgreSQL · Docker Compose |
@@ -298,8 +298,8 @@ Operational details: passive FTP with a fixed passive port range published by Co
 
 | Source | Pattern | Details |
 |---|---|---|
-| **Kafka** | Micro-batch with Spark Structured Streaming, `Trigger.AvailableNow` | Checkpoints in object storage give exactly-once delivery into Iceberg. JSON messages carry a schema-version header and are upcast v1 → v2. Poison messages go to `train-running.dlq`. |
-| **Legacy DB** | High-watermark incremental extract | Watermark `(updated_at, id)` with a 5-minute overlap window, then dedup, to cover in-flight transactions and clock skew. Weekly full key snapshot reconciles hard deletes. Upgrade path: Debezium CDC. |
+| **Kafka** | Micro-batches of offsets *(Phase 3)* | The DAG commits the offsets after silver has worked, and messages are recognised by their offset: exactly-once effect without a streaming checkpoint (ADR-0014). JSON messages carry a schema-version header and are upcast v1 → v2. Poison messages go to `train-running.dlq`. |
+| **Legacy DB** | High-watermark incremental extract | Watermark `updated_at` with a 5-minute overlap window *(Phase 3: the overlap makes the id unnecessary)*, then dedup, to cover in-flight transactions and clock skew. Weekly full key snapshot reconciles hard deletes. Upgrade path: Debezium CDC. |
 | **HTTP APIs** | Resilient pull | Timeouts, exponential backoff, a rate-limit pool, and the raw response stored in landing so it can be replayed. WireMock serves recorded responses in offline and CI mode. |
 | **Object storage drop** (optional) | Same receiving pipeline | Deferrable S3 key sensor → the same register/manifest flow. |
 
@@ -310,7 +310,7 @@ The simulator is the most important testing asset. It is a **seeded discrete-eve
 - **Network** (`sim/network.yaml`): about 15 locations, of which 3 are hump yards, 6 terminals and 2 border points; ~60 freight trains a day; ~1,500 wagons; 3 railway undertakings. All fictional.
 - **Yard process model:** arrival → inspection (log-normal duration) → hump queue (capacity N wagons/hour) → classification track by destination block → assembly onto a scheduled departure → departure. About 0.5 % of wagons go bad-order to the rip track for 1–3 days of repair.
 - **Delays:** primary delays sampled per cause group, multiplied up in bad weather (snow raises infrastructure faults). Knock-on delays propagate when wagons miss their outbound connection.
-- **Outputs:** the reference, timetable, wagon, delay and train running feeds of §3.2, in every completeness mode (the TMS writer comes in Phase 3), plus **ground truth** (true dwell times, true delay attribution, true wagon itineraries) written to `s3://railyard-truth/`. Pipelines never read it; only E2E tests do.
+- **Outputs:** the reference, timetable, wagon, delay, train running and fleet feeds of §3.2, in every completeness mode, plus **ground truth** (true dwell times, true delay attribution, true wagon itineraries) written to `s3://railyard-truth/`. Pipelines never read it; only E2E tests do.
 - **Fault injection** (rates set per profile): invalid check digits, unknown locations, duplicate events, late events (log-normal lag), out-of-order events, truncated files, wrong encoding, empty files, orphan markers, resent identical files, schema v2 drift from day N, delay restatements, a partner outage window.
 - **Modes:**
   - `generate --scenario dst_weekend --start 2026-03-27 --days 3 --seed 42`: batch, used for golden datasets and E2E;
@@ -341,7 +341,7 @@ Buckets are split by access policy: receivers write only to landing, jobs write 
 
 ### 6.2 Operational metadata (Postgres schema `ops`, Flyway-managed)
 
-*(Phase 1)* A table is migrated in together with the first DAG that uses it, so no table exists without a writer. So far: `health_check`, `file_registry`, `file_receipt`, `quarantine_file`, `job_runs`, `dq_results` and the `ref` schema.
+*(Phase 1)* A table is migrated in together with the first DAG that uses it, so no table exists without a writer. So far: `health_check`, `file_registry`, `file_receipt`, `quarantine_file`, `job_runs`, `dq_results`, `watermarks` and the `ref` schema.
 
 *(Phase 2)* `file_receipt` is new: one row per *delivery*, while `file_registry` has one row per *content*. Without it, a duplicate on a server where we may not move files would be downloaded again every few minutes. The status `DUPLICATE` is gone for the same reason.
 
@@ -374,7 +374,7 @@ Reference master data lives in schema `ref` (locations, crosswalk, wagon types, 
 | `train_running` | `(train_uid, location_id, event_type)` | planned_ts, actual_ts, delay_s |
 | `delay_report` | `(train_uid, location_id, cause_seq, version)` | Bitemporal; `is_latest` |
 | `dim_wagon` | `(wagon_no, valid_from)` | **SCD2**: `valid_to`, `is_current`, `hash_diff` |
-| `weather_hourly` | `(location_id, hour_utc)` | — |
+| `weather_hourly` | `(location_id, hour_utc)` | Loaded from the raw answers in landing; there is no bronze table *(Phase 3)* |
 
 **gold**
 
@@ -444,8 +444,8 @@ flowchart BT
 | `wagon-events-silver` | bronze.wagon_events → silver.wagon_event | ry07 |
 | `delay-reports-silver` | bronze.delay_reports → silver.delay_report | ry08 |
 | `weather-silver` | landing/weather → silver.weather_hourly | ry09 |
-| `fleet-extract`, `fleet-scd2` | TMS (JDBC) → bronze → silver.dim_wagon | ry10 |
-| `train-running-stream` | Kafka → bronze.train_running (AvailableNow) | ry11 |
+| `fleet-extract`, `fleet-scd2`, `fleet-reconcile` | TMS (JDBC) → bronze → silver.dim_wagon | ry10 |
+| `train-running-stream` | Kafka → bronze.train_running | ry11 |
 | `train-running-silver` | bronze + schedule_effective → silver.train_running | ry11 |
 | `yard-dwell-gold` | silver.wagon_event → gold.yard_* | ry12 |
 | `otp-gold`, `delay-attribution-gold` | silver.* → gold.train_otp_daily, gold.delay_attribution_daily | ry13 |
@@ -576,7 +576,6 @@ Locally, connections come from `AIRFLOW_CONN_*` variables in a git-ignored `.env
 | `ftp_partner_a`, `ftp_partner_b` | 2 each | FTP server connection limits |
 | `sftp_infra_manager` | 1 | SFTP server |
 | `weather_api` | 2 | API rate limit |
-| `legacy_db` | 1 | Source OLTP system |
 | `spark_jobs` | 2 *(Phase 2)* | Laptop RAM/CPU: concurrent Spark containers |
 | `reprocessing` | 2 | Reprocessing blast radius |
 
@@ -587,7 +586,7 @@ Pools are imported from `pools.json` by `airflow-init`.
 | Mechanism | Used in |
 |---|---|
 | Cron, trigger semantics | ry01, ry02, ry10, ry11, ry14, ry15, ry17 |
-| Cron **with data intervals** + catchup/backfill | ry09 |
+| Cron **with data intervals** + backfill | ry09 |
 | Manual with validated Params form | ry03, ry16 |
 | Asset-triggered (single asset) | ry05, ry06, ry07, ry08 |
 | Asset **AND** expression | ry13 (`train_running & delay_reports`) |
@@ -860,18 +859,18 @@ outlet: silver.delay_reports (extra: affected_dates)
 
 #### ry09 — `ry09_weather_enrichment` · Tier 2
 
-**Schedule.** `CronDataIntervalTimetable("5 * * * *")`, `catchup=True` from a recent **static** `start_date` (a dynamic start date is an anti-pattern; older ranges go through the backfill API, limited by the provider's history), `max_active_runs=3`.
+**Schedule.** `CronDataIntervalTimetable("5 * * * *")`, `max_active_runs=3`. *(Phase 3)* `catchup=False`: with catchup, a laptop that was off for a week would first of all start 168 runs. Past hours are loaded with a backfill (`just backfill`), limited by the provider's history.
 
 ```
 locations_to_fetch (ref.locations: yards + timing points with lat/lon)
   ──► fetch_weather.expand(location)   [HttpHook; pool weather_api; 5 retries, exponential backoff;
                                         map_index_template = location name; raw JSON → landing/weather]
   ──► check_partial_success (trigger_rule=all_done; fail if < 90 % of locations succeeded)
-  ──► load_silver (weather-silver; overwrite the interval hour)
+  ──► load_silver (weather-silver; upsert by location and hour, and the DQ rules in the same container)
 outlet: silver.weather_hourly
 ```
 
-**Shows.** Interval semantics and backfill (`{{ data_interval_start }}`), runtime-sized mapping, rate limiting with a pool, partial-failure tolerance. Live vs offline is a connection change only (WireMock vs Open-Meteo).
+**Shows.** Interval semantics and backfill (`{{ data_interval_start }}`), runtime-sized mapping, rate limiting with a pool, partial-failure tolerance. Live vs offline is a connection change only (WireMock vs Open-Meteo). *(Phase 3)* The mock answers for any hour, but it does not know the snow of the `storm` scenario yet. That comes with ry13, the first to use it.
 
 ---
 
@@ -881,13 +880,14 @@ outlet: silver.weather_hourly
 **Schedule.** `@hourly`, trigger semantics. Watermark-driven, so missed runs heal themselves.
 
 ```
-read_watermark ──► extract_increment (Spark JDBC, partitioned; (updated_at, id) > wm − 5 min) ──► bronze_append
-  ──► scd2_merge (hash_diff; several changes to one key in one batch applied in order; MERGE INTO silver.dim_wagon)
+read_watermark ──► extract_increment (Spark JDBC; updated_at > wm − 5 min; appends to bronze)
+  ──► scd2_merge (hash_diff; the history of the changed wagons, computed again from all changes; MERGE)
   ──► dq_scd2 (one current row per wagon; no overlap; no gaps)
   ──► commit_watermark (only after DQ passes)
   ──► is_reconciliation_day (@task.branch on logical_date weekday) ─► reconcile_deletes | skip
 ```
 
+*(Phase 3)* `reconcile_deletes` also finds wagons that have come back, and refuses to work if more than a fifth of the fleet is missing. It runs on Sundays at 03:00 UTC or on demand (`reconcile` in the trigger form).
 **Patterns.** High-watermark with overlap; SCD2; at-least-once extraction + idempotent MERGE = effectively-once; commit after success; periodic reconciliation for hard deletes.
 **Tests.** SCD2 matrix: new key, no-op change, attribute change, two changes in one batch, late older change, delete. Watermark tie on equal timestamps.
 
@@ -899,15 +899,14 @@ read_watermark ──► extract_increment (Spark JDBC, partitioned; (updated_at
 **Schedule.** `*/10 * * * *` micro-batches. *(Phase 0)* Not event-driven: an `AssetWatcher` starts one DAG run per message, about 12 a minute in Spike D, which cannot keep up with this topic (ADR-0012).
 
 ```
-stream_to_bronze (Structured Streaming, Trigger.AvailableNow, checkpoint in S3; poison → DLQ; exit 10 if no new offsets)
-  ──► silver_running (event-time dedup; join schedule_effective → planned vs actual, delay_s; upcast v1 → v2)
-  ──► detect_running_anomalies (delay jump > 20 min between consecutive timing points)
-  ──► notify (short_circuit)
+read_watermark ──► stream_to_bronze (offsets from the watermark to the end; upcast v1 → v2; poison → DLQ; exit 10 if nothing is new)
+  ──► silver_running (event-time dedup; join schedule_effective → planned vs actual, delay_s) ─┬─► dq ──► commit_watermark
+                                                    └─► detect_running_anomalies (jump > 20 min) ──► notify (short_circuit)
 outlet: silver.train_running
 ```
 
 **Shows.** Streaming semantics under batch orchestration; `max_active_runs=1`; `dagrun_timeout`; skip on no data.
-**Patterns.** Kappa-lite micro-batching, checkpointed exactly-once sink, schema upcasting, dead-letter topic.
+**Patterns.** Kappa-lite micro-batching, commit after success, idempotent sink, schema upcasting, dead-letter topic.
 
 ---
 
@@ -1089,7 +1088,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 - Custom images run as non-root, with read-only root filesystems where possible and memory/CPU limits on job containers.
 - Images are pinned by digest in CI; Trivy image scanning; CycloneDX SBOMs for Gradle and Python; Renovate for updates.
 - Airflow: SimpleAuthManager locally; FAB or OIDC (Keycloak) in production. Fernet key and JWT secret are generated by `just init`.
-- Network segmentation in Compose: a `sources` network (FTP, SFTP, Kafka, TMS) and a `platform` network. Job containers join only what they need.
+- Network segmentation in Compose: a `sources` network (FTP, SFTP, Kafka, TMS) and a `platform` network. *(Phase 3)* Job containers join a network of their own, `jobs`, with the lake, the warehouse and the two sources they read directly. A job gets the password of a source only if it names the source.
 
 ### 10.7 Configuration
 
@@ -1287,7 +1286,7 @@ Vertical slices: every phase ends with something runnable and with all coverage 
 | **0 Foundations & spikes** ✅ | M | Repo skeleton, tooling, CI with gates, `justfile`, `.env.example`, Compose core, ADRs 0001–0012. **Spike A:** Spark 4 + Iceberg + SeaweedFS + JDBC catalog (write, MERGE, branch, fast-forward). **Spike B:** DockerOperator via socket proxy on the Compose network (logs, XCom last line, exit codes). **Spike C:** FTP passive mode on Docker Desktop/Windows. **Spike D:** Kafka `AssetWatcher` support. **ry01** | `just up` healthy; ry01 green; CI green; version matrix pinned |
 | **1 Domain, contracts, simulator** ✅ | M | `domain`, `contracts`, `simulator` (batch, real-time, admin API; all five scenarios), golden `dst_weekend` scenario, `db-migrations`. **ry02, ry03** | Simulator output passes contract tests; golden hash stable |
 | **2 Receiving & ingestion** ✅ | L | `parsers`, `ingest-cli`, `spark-common` (job framework, IcebergIO, DQ v1), bronze + silver jobs; plugin package (operator, trigger, factory, task-group template, registry hook). **ry04–ry08** | First E2E: landing → silver for the golden scenario |
-| **3 Enrichment & advanced sources** | M | WireMock mappings, TMS seed + change generator, Kafka streaming job. **ry09–ry11** | Backfill of ry09 over the scenario; SCD2 and streaming idempotency tests |
+| **3 Enrichment & advanced sources** ✅ | M | WireMock mappings, TMS seed + change generator, Kafka streaming job. **ry09–ry11** | Backfill of ry09 over the scenario; SCD2 and streaming idempotency tests |
 | **4 Gold & quality** | L | WAP, DQ v2 (invariants), mart export, Grafana dashboards, OpenLineage + Marquez. **ry12, ry13, ry15** | Gold vs ground truth within tolerance; DQ scorecard live |
 | **5 Expert** | L | `planner` (CSA), **ry14, ry16, ry17, ry18**, custom timetable plugin | Reproducible ETA reruns; reprocess + rollback demo; outbound delivered idempotently |
 | **6 Hardening** | M | End-to-end runs of the scenarios `storm`, `partner_outage`, `schema_drift`; 10× performance run; chaos tests; mutation testing; security scans; runbooks; README walkthrough | All success criteria S1–S6 met |

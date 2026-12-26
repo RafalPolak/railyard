@@ -19,9 +19,11 @@ public interface Endpoints {
             @Override
             public Publisher connect(Target target) throws IOException {
                 Path home = root.resolve(target.toString());
-                return target == Target.KAFKA
-                        ? new MessageLog(home.resolve("messages.jsonl"))
-                        : new FilePublisher(new LocalFiles(home));
+                return switch (target) {
+                    case KAFKA -> new ItemLog(home.resolve("messages.jsonl"));
+                    case TMS -> new ItemLog(home.resolve("rows.jsonl"));
+                    default -> new FilePublisher(new LocalFiles(home));
+                };
             }
 
             @Override
@@ -50,6 +52,8 @@ public interface Endpoints {
                                 setting("SIM_SFTP_KNOWN_HOSTS")));
                     }
                     case KAFKA -> KafkaPublisher.connect(setting("SIM_KAFKA_BOOTSTRAP"));
+                    case TMS ->
+                        DatabasePublisher.connect(setting("SIM_TMS_URL"), "tms", setting("LEGACY_TMS_PASSWORD"));
                 };
             }
 

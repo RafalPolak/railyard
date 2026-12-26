@@ -21,13 +21,14 @@ final class Truth {
 
     private Truth() {}
 
-    static Map<String, byte[]> files(World world, List<Faults.Injected> faults) {
+    static Map<String, byte[]> files(World world, List<Faults.Injected> faults, List<FeedItem.RowChange> fleet) {
         Map<String, Csv> files = new TreeMap<>();
         files.put("wagon_events.csv", wagonEvents(world));
         files.put("yard_visits.csv", yardVisits(world));
         files.put("trains.csv", trains(world.history()));
         files.put("train_running.csv", trainRunning(world.history()));
         files.put("delay_incidents.csv", delays(world.history()));
+        files.put("fleet.csv", fleet(fleet));
         Csv injected = new Csv(",", "\n", "fault", "target", "subject");
         faults.forEach(fault -> injected.row(fault.fault(), fault.target(), fault.subject()));
         files.put("faults.csv", injected);
@@ -97,6 +98,46 @@ final class Truth {
         Csv csv = new Csv(",", "\n", "wagon_no", "location_id", "arrived_at", "departed_at", "dwell_s", "bad_order");
         visits.forEach(visit -> csv.row(
                 visit.wagon.digits(), visit.yard, visit.arrived, visit.departed, visit.dwell, visit.badOrdered));
+        return csv;
+    }
+
+    /**
+     * What is true about each wagon at the end. {@code deleted} wagons have disappeared from the database. How often the
+     * keeper and the status changed can be counted, because their rows stay; the rest is overwritten in place.
+     */
+    private static Csv fleet(List<FeedItem.RowChange> changes) {
+        Map<String, Map<String, String>> state = new TreeMap<>();
+        Map<String, Integer> periods = new TreeMap<>();
+        for (FeedItem.RowChange row : changes) {
+            String wagon = row.values().get("wagon_no");
+            Map<String, String> known = state.computeIfAbsent(wagon, key -> new TreeMap<>());
+            if (row.deletion()) {
+                known.put("deleted", "true");
+            } else {
+                known.putAll(row.values());
+                periods.merge(wagon + row.table(), 1, Integer::sum);
+            }
+        }
+        Csv csv = new Csv(
+                ",",
+                "\n",
+                "wagon_no",
+                "type_code",
+                "payload_t",
+                "keeper_code",
+                "status",
+                "keepers",
+                "statuses",
+                "deleted");
+        state.forEach((wagon, known) -> csv.row(
+                wagon,
+                known.get("type_code"),
+                known.get("payload_t"),
+                known.get("keeper_code"),
+                known.get("status"),
+                periods.get(wagon + FleetFeed.KEEPER),
+                periods.get(wagon + FleetFeed.MAINTENANCE),
+                known.getOrDefault("deleted", "false")));
         return csv;
     }
 

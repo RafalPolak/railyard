@@ -176,6 +176,91 @@ final case class DelayFactRow(
     is_latest: Boolean
 )
 
+/** A message with its place in the topic. A topic that was deleted and created again has a new id. */
+final case class TrainRunningRow(
+    _topic_id: String,
+    _kafka_partition: Int,
+    _kafka_offset: Long,
+    _ingested_at: Instant,
+    _schema_version: String,
+    message_id: String,
+    train_uid: String,
+    service_date: LocalDate,
+    location_code: String,
+    event_type: String,
+    actual_ts: Instant,
+    reported_at: Instant
+)
+
+final case class MessageRejectRow(
+    _topic_id: String,
+    _kafka_partition: Int,
+    _kafka_offset: Long,
+    _ingested_at: Instant,
+    stage: String,
+    reason_code: String,
+    detail: String,
+    raw: String
+)
+
+/** A train at a timing point. `delay_s` is missing for cancelled trains and for trains that nobody has
+  * planned.
+  */
+final case class TrainPassingRow(
+    train_uid: String,
+    service_date: LocalDate,
+    location_id: Int,
+    event_type: String,
+    seq: Option[Int],
+    planned_ts: Option[Instant],
+    actual_ts: Instant,
+    delay_s: Option[Long],
+    reported_at: Instant
+)
+
+/** One version of one row of the legacy fleet database.
+  *
+  * @param operation
+  *   UPSERT, or DELETE and RESTORE for what the weekly comparison has found
+  * @param effective_at
+  *   since when it is true; `updated_at` is when the database learned it
+  */
+final case class FleetChangeRow(
+    source_table: String,
+    wagon_no: String,
+    operation: String,
+    effective_at: Instant,
+    type_code: Option[String],
+    payload_t: Option[Double],
+    keeper_code: Option[String],
+    maintenance_status: Option[String],
+    updated_at: Instant,
+    _ingested_at: Instant
+)
+
+/** SCD2: what was true about a wagon from `valid_from` to `valid_to`. */
+final case class WagonDimRow(
+    wagon_no: String,
+    valid_from: Instant,
+    valid_to: Option[Instant],
+    is_current: Boolean,
+    is_deleted: Boolean,
+    type_code: Option[String],
+    payload_t: Option[Double],
+    keeper_code: Option[String],
+    maintenance_status: Option[String],
+    hash_diff: String
+)
+
+final case class WeatherRow(
+    location_id: Int,
+    hour_utc: Instant,
+    temperature_c: Option[Double],
+    precipitation_mm: Option[Double],
+    snowfall_cm: Option[Double],
+    wind_speed_kmh: Option[Double]
+)
+
 final case class DqResultRow(
     run_id: String,
     checked_at: Instant,
@@ -219,5 +304,12 @@ object Tables {
   val WagonReport: LakeTable = table[WagonReportRow]("silver.wagon_event_report", "days(event_ts)")
   val WagonEvent: LakeTable = table[WagonEventRow]("silver.wagon_event", "days(event_ts)")
   val DelayReport: LakeTable = table[DelayFactRow]("silver.delay_report", "service_date")
+  val Weather: LakeTable = table[WeatherRow]("silver.weather_hourly", "days(hour_utc)")
+  val FleetChanges: LakeTable = table[FleetChangeRow]("bronze.wagon_master_changes")
+  val WagonDim: LakeTable = table[WagonDimRow]("silver.dim_wagon")
+  val TrainRunning: LakeTable = table[TrainRunningRow]("bronze.train_running", ByIngestion)
+  val TrainRunningRejects: LakeTable = table[MessageRejectRow]("bronze.train_running_rejects", ByIngestion)
+  val TrainPassing: LakeTable = table[TrainPassingRow]("silver.train_running", "service_date")
+  val MessageKey: Seq[String] = Seq("_topic_id", "_kafka_partition", "_kafka_offset")
   val DqResults: LakeTable = table[DqResultRow]("audit.dq_results", "days(checked_at)")
 }

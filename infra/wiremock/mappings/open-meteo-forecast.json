@@ -1,15 +1,17 @@
 {
-  "name": "open-meteo forecast",
-  "request": { "method": "GET", "urlPath": "/v1/forecast" },
+  "name": "open-meteo forecast: the hour that was asked for, colder in the north",
+  "request": {
+    "method": "GET",
+    "urlPath": "/v1/forecast"
+  },
   "response": {
     "status": 200,
-    "headers": { "Content-Type": "application/json" },
-    "jsonBody": {
-      "latitude": 52.0,
-      "longitude": 19.0,
-      "timezone": "GMT",
-      "hourly_units": { "time": "iso8601", "temperature_2m": "°C" },
-      "hourly": { "time": ["2026-03-27T00:00"], "temperature_2m": [3.4] }
-    }
+    "transformers": [
+      "response-template"
+    ],
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{{#assign 'hour'}}{{#if request.query.start_hour}}{{substring request.query.start_hour 11 13}}{{else}}00{{/if}}{{/assign}}{{#assign 'sun'}}{{math hour '%' 12}}{{/assign}}{\"latitude\": {{request.query.latitude}}, \"longitude\": {{request.query.longitude}}, \"utc_offset_seconds\": 0, \"timezone\": \"UTC\", \"hourly_units\": {\"time\": \"iso8601\", \"temperature_2m\": \"°C\", \"precipitation\": \"mm\", \"snowfall\": \"cm\", \"wind_speed_10m\": \"km/h\"}, \"hourly\": {\"time\": [\"{{#if request.query.start_hour}}{{request.query.start_hour}}{{else}}2026-03-27T00:00{{/if}}\"], \"temperature_2m\": [{{math 58 '-' request.query.latitude}}], \"precipitation\": [0.2], \"snowfall\": [0.0], \"wind_speed_10m\": [{{math 8 '+' sun}}]}}"
   }
 }

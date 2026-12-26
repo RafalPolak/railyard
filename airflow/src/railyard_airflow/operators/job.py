@@ -38,8 +38,25 @@ def exit_code(error: Exception) -> int:
     return int(found.group(1)) if found else 1
 
 
+def source_environment(conn_id: str) -> dict[str, str]:
+    """What a job needs to read from one of the source systems."""
+    from airflow.sdk import BaseHook
+
+    connection = BaseHook.get_connection(conn_id)
+    if conn_id == "kafka_default":
+        return {"KAFKA_BOOTSTRAP": connection.extra_dejson["bootstrap.servers"]}
+    if conn_id == "legacy_tms":
+        address = f"{connection.host}:{connection.port}/{connection.schema}"
+        return {
+            "TMS_JDBC_URL": f"jdbc:postgresql://{address}",
+            "TMS_USER": connection.login,
+            "TMS_PASSWORD": connection.password,
+        }
+    raise ValueError(f"no job reads from {conn_id}")
+
+
 def job_environment() -> dict[str, str]:
-    """What jobs need to reach the lake, the landing zone and the reference data."""
+    """What every job needs: the lake, the landing zone and the reference data."""
     from airflow.sdk import BaseHook
 
     lake = BaseHook.get_connection("lake_catalog")
@@ -72,8 +89,15 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
     template_fields = (*DockerOperator.template_fields, "params_for_job")
 
     def __init__(
-        self, *, job: str, image_name: str, params_for_job: dict[str, Any], **kwargs: Any
+        self,
+        *,
+        job: str,
+        image_name: str,
+        params_for_job: dict[str, Any],
+        source: str | None = None,
+        **kwargs: Any,
     ) -> None:
+        """:param source: connection of a source system. Only jobs that name it get its secrets."""
         defaults = {
             "docker_url": settings.docker_url(),
             "network_mode": settings.docker_network(),
@@ -88,6 +112,7 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
         super().__init__(image=settings.job_image(image_name), **(defaults | kwargs))
         self.job = job
         self.params_for_job = params_for_job
+        self.source = source
 
     def execute(self, context: Any) -> dict[str, Any] | None:
         ti, dag_run = context["ti"], context["dag_run"]
@@ -101,6 +126,8 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
         ]
         # The private environment does not show up in the rendered fields of the UI.
         self._private_environment = job_environment()
+        if self.source:
+            self._private_environment |= source_environment(self.source)
         try:
             lines = super().execute(context)
         except DockerContainerFailedSkipException:

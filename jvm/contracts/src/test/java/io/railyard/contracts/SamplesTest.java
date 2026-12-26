@@ -22,6 +22,7 @@ class SamplesTest {
             "train-running.v1",
             "train-running.v2",
             "reference.manifest",
+            "weather.open-meteo-hourly",
             "cif.timetable-1.0");
 
     static Stream<Path> valid() throws IOException {

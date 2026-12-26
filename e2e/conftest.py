@@ -74,17 +74,26 @@ def airflow() -> Airflow:
     return Airflow()
 
 
-@pytest.fixture
-def warehouse():
-    connection = psycopg2.connect(os.environ["WAREHOUSE_DSN"])
+def _cursor(dsn: str):
+    connection = psycopg2.connect(dsn)
     connection.autocommit = True
     with connection.cursor() as cursor:
         yield cursor
     connection.close()
 
 
+@pytest.fixture
+def warehouse():
+    yield from _cursor(os.environ["WAREHOUSE_DSN"])
+
+
+@pytest.fixture
+def fleet_database():
+    yield from _cursor(os.environ["LEGACY_TMS_DSN"])
+
+
 class Kafka:
-    """Counts messages by looking at the offsets, without consuming anything."""
+    """Sends messages, and counts them by their offsets without consuming anything."""
 
     def __init__(self) -> None:
         from confluent_kafka import Consumer
@@ -100,6 +109,13 @@ class Kafka:
             for p in partitions
         ]
         return sum(high for _, high in offsets)
+
+    def send(self, topic: str, value: bytes, schema_version: int) -> None:
+        from confluent_kafka import Producer
+
+        producer = Producer({"bootstrap.servers": "kafka:9092"})
+        producer.produce(topic, value, headers={"schema-version": str(schema_version)})
+        assert producer.flush(10) == 0
 
 
 @pytest.fixture(scope="session")

@@ -25,6 +25,9 @@ dependencies {
     implementation(libs.commons.net)
     implementation(libs.jsch)
     implementation(libs.kafka.clients)
+    runtimeOnly(libs.postgresql)
+    // The DDL of the legacy database is part of the contracts
+    implementation(project(":contracts"))
     implementation(platform(libs.aws.bom))
     implementation(libs.aws.s3) {
         exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
@@ -34,7 +37,7 @@ dependencies {
     implementation(libs.aws.url.connection)
 
     testImplementation(testFixtures(project(":contracts")))
-    testRuntimeOnly(project(":contracts"))
+    testImplementation(libs.h2)
     testImplementation(libs.ftpserver)
     testImplementation(libs.sshd.sftp)
 }

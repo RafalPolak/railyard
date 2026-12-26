@@ -1,0 +1,6 @@
+- { name: passing_is_unique, type: unique, columns: [train_uid, location_id, event_type], severity: BLOCKING }
+- { name: location_exists, type: references, column: location_id, table: ref.locations, key: location_id, severity: BLOCKING }
+# A train without a plan is a special train, or the timetable is late. A few are normal, many are not.
+- { name: train_is_planned, type: not_null, column: planned_ts, severity: WARN, tolerance: 0.05 }
+- { name: delay_is_plausible, type: in_range, column: delay_s, min: -3600, max: 86400, severity: WARN }
+- { name: not_reported_before_it_happened, type: holds, severity: WARN, tolerance: 0.01, condition: "reported_at >= actual_ts" }

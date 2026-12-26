@@ -28,6 +28,9 @@ Ports listen on 127.0.0.1 only. Change them in `.env`.
 | Docker disappears about 5 minutes after Rancher Desktop starts | See *Antivirus HTTPS scanning* below |
 | `ry03` fails: *the simulation failed: …* | The message names the target. Check it with `ry01`, then trigger again. Without the `streaming` profile, remove `kafka` from the targets |
 | Files stay `RECEIVED` or `CLASSIFIED` in `ops.file_registry` | The DAG that should take them has failed. Fix the cause and trigger it: `ry05` for `RECEIVED`, `ry06` to `ry08` for `CLASSIFIED`. Nothing is lost and nothing is loaded twice |
+| `ry10` or `ry11` read the same again and again | Something behind the reading fails, so the watermark stays. Look at the red task, not at the first one |
+| `ry10`: *this looks like a broken source* | More than a fifth of the wagons are missing in the legacy database. Nothing was deleted. Check the database |
+| You want to read everything again | `DELETE FROM ops.watermarks WHERE pipeline = '...'`. Nothing is doubled |
 | A Spark task fails with *there are no locations yet* | Trigger `ry02_reference_data` first |
 | A `dq` task is red | `SELECT * FROM ops.dq_results WHERE NOT passed ORDER BY checked_at DESC`. The data is in silver, but consumers were not told |
 | A job fails with exit code 137 | The container ran out of memory: raise `mem_limit` in `task_groups/ingest.py`, or give WSL more memory |
