@@ -31,6 +31,13 @@ final class Landing(ioClass: String, properties: Map[String, String]) extends Se
 
   def open(uri: String): InputStream = io.newInputFile(uri).newStream()
 
+  /** Writes a file as a whole. Readers see the old one or the new one, never half of it. */
+  def write(uri: String, content: Array[Byte]): Unit = {
+    val stream = io.newOutputFile(uri).createOrOverwrite()
+    try stream.write(content)
+    finally stream.close()
+  }
+
   /** The files a job has to work on. Files that were found broken carry a `reason` and are left out. */
   def workList(uri: String): Seq[LandedFile] = {
     val stream = open(uri)

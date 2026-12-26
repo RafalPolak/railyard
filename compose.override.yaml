@@ -4,6 +4,7 @@ services:
     ports: ["127.0.0.1:${AIRFLOW_PORT:-8080}:8080"]
     volumes: &dev-source
       - ./airflow/dags:/opt/airflow/dags:ro
+      - ./airflow/plugins:/opt/airflow/plugins:ro
       - ./airflow/src:/opt/railyard/src:ro
       - ./docs/dags:/opt/railyard/docs/dags:ro
   airflow-scheduler: { volumes: *dev-source }

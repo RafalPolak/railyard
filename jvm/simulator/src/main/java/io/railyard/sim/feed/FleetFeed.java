@@ -2,6 +2,7 @@ package io.railyard.sim.feed;
 
 import io.railyard.domain.WagonEvent;
 import io.railyard.sim.feed.FeedItem.RowChange;
+import io.railyard.sim.model.History.Consignment;
 import io.railyard.sim.model.History.Wagon;
 import io.railyard.sim.model.Network.RailwayUndertaking;
 import io.railyard.sim.model.Rng;
@@ -26,6 +27,7 @@ final class FleetFeed {
     static final String WAGON = "wagon";
     static final String KEEPER = "wagon_keeper";
     static final String MAINTENANCE = "maintenance_status";
+    static final String CONSIGNMENT = "consignment";
 
     private static final double SOLD = 0.03;
     private static final double SOLD_TWICE = 0.2;
@@ -69,6 +71,7 @@ final class FleetFeed {
             }
         }
         changes.addAll(repairs(world));
+        changes.addAll(consignments(world));
         changes.sort(Comparator.comparing(RowChange::availableAt));
         return changes;
     }
@@ -84,6 +87,22 @@ final class FleetFeed {
             } else if (event.type() == WagonEvent.Type.INSPECTED && inRepair.remove(number)) {
                 changes.add(period(MAINTENANCE, number, "status", "OK", event.at()));
             }
+        }
+        return changes;
+    }
+
+    private static List<RowChange> consignments(World world) {
+        List<RowChange> changes = new ArrayList<>();
+        // Starts where nobody else does, so that two scenarios for different days do not use the same numbers.
+        long number = world.start().toEpochDay() * 10_000;
+        for (Consignment consignment : world.history().consignments()) {
+            SortedMap<String, String> row = new TreeMap<>();
+            row.put("consignment_no", "CN" + number++);
+            row.put("wagon_no", consignment.wagon().digits());
+            row.put("origin_code", consignment.origin().code());
+            row.put("destination_code", consignment.destination().code());
+            row.put("released_at", consignment.releasedAt().toString());
+            changes.add(new RowChange(CONSIGNMENT, false, row, consignment.releasedAt()));
         }
         return changes;
     }

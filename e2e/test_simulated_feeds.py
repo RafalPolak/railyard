@@ -9,6 +9,7 @@ import io
 import json
 import os
 import time
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -33,6 +34,8 @@ RECEIVING = [
     for source in ("ftp_partner_a", "ftp_partner_b", "sftp_infra_manager")
 ]
 DAYS = ["2026-03-27", "2026-03-28", "2026-03-29"]
+#: The lake check looks for the forecast of this moment.
+FORECAST = "2026-03-28T10:00:00Z"
 SOURCES = {"ftp_a": "ftp_partner_a", "ftp_b": "ftp_partner_b", "sftp": "sftp_infra_manager"}
 
 
@@ -207,6 +210,7 @@ def test_a_wagon_comes_and_goes(golden_scenario, airflow, warehouse, fleet_datab
         "wagon_keeper",
         "maintenance_status",
     }
+    assert watermark(warehouse, "ry10_consignments")
 
     fleet_database.execute("DELETE FROM tms.wagon WHERE wagon_no = %s", (wagon,))
     run_id, state, tasks = airflow.run(dag_id, timeout=400, reconcile=True)
@@ -320,6 +324,146 @@ def test_the_weekend_in_figures(golden_scenario, airflow, warehouse):
     assert warehouse.fetchone() == (0,)
 
 
+def reprocess(airflow, warehouse, **conf) -> tuple[str, str, list]:
+    """Run id, outcome and changes of one request."""
+    request = {
+        "domain": "wagon_events",
+        "mode": "rebuild_silver",
+        "date_from": "2026-03-28",
+        "date_to": "2026-03-28",
+        "reason": "end-to-end test",
+        "dry_run": False,
+    }
+    run_id, state, _ = airflow.run("ry16_reprocessing_controller", timeout=900, **(request | conf))
+    assert state == "success"
+    warehouse.execute(
+        "SELECT status, changes FROM ops.reprocessing_log WHERE run_id = %s", (run_id,)
+    )
+    status, changes = warehouse.fetchone()
+    return run_id, status, changes or []
+
+
+def test_the_past_worked_out_again_is_the_same_past(golden_scenario, airflow, warehouse):
+    for domain, mode in (
+        ("wagon_events", "rebuild_silver"),
+        ("delay_reports", "replay_from_landing"),
+        ("train_running", "rebuild_silver"),
+    ):
+        _, status, changes = reprocess(airflow, warehouse, domain=domain, mode=mode)
+        assert (domain, status, changes) == (domain, "NO_CHANGE", [])
+
+
+def test_a_wrong_rule_is_published_and_taken_back(golden_scenario, airflow, warehouse):
+    """Somebody retires the code of Quarry Hill by mistake and then reprocesses a day."""
+    outbound = "SELECT sum(wagons_in), sum(wagons_out) FROM mart.yard_dwell_daily"
+    airflow.wait_until_idle(list(GOLD))
+    warehouse.execute(outbound)
+    before = warehouse.fetchone()
+    code = "UPDATE ref.location_xref SET active = %s WHERE code = 'XA10130'"
+    warehouse.execute(code, (False,))
+    try:
+        _, status, seen = reprocess(airflow, warehouse, dry_run=True, max_loss_percent=100)
+        assert status == "DRY_RUN"
+        assert {change["day"] for change in seen} == {"2026-03-28"}
+        assert all(change["removed"] > 0 and change["added"] == 0 for change in seen)
+
+        _, status, _ = reprocess(airflow, warehouse, max_loss_percent=0)
+        assert status == "REJECTED"
+
+        wrong, status, changes = reprocess(airflow, warehouse, max_loss_percent=100)
+        assert (status, changes) == ("COMMITTED", seen)
+    finally:
+        warehouse.execute(code, (True,))
+
+    _, status, _ = reprocess(airflow, warehouse, mode="undo", undo_run=wrong)
+    assert status == "UNDONE"
+    _, status, _ = reprocess(airflow, warehouse)
+    assert status == "NO_CHANGE"
+    # Both times the results have followed by themselves.
+    time.sleep(5)
+    airflow.wait_until_idle(list(GOLD))
+    warehouse.execute(outbound)
+    assert warehouse.fetchone() == before
+
+
+def test_partners_get_their_reports_once(golden_scenario, airflow, warehouse):
+    dag_id, day = "ry18_partner_outbound", "2026-03-30"
+    warehouse.execute("DELETE FROM ops.delivery_ledger WHERE package LIKE '%20260330'")
+    assert airflow.run(dag_id, timeout=600, day=day)[1] == "success"
+    warehouse.execute(
+        "SELECT partner, remote_path, sha256 FROM ops.delivery_ledger "
+        "WHERE package LIKE '%20260330' ORDER BY partner"
+    )
+    delivered = warehouse.fetchall()
+    assert [partner for partner, _, _ in delivered] == [
+        "ftp_partner_a",
+        "ftp_partner_b",
+        "sftp_partner_c",
+    ]
+    readers = {
+        "ftp_partner_a": READERS["ftp_a"],
+        "ftp_partner_b": READERS["ftp_b"],
+        "sftp_partner_c": lambda paths: read_sftp(paths, "partner_c", "SFTP_PARTNER_C_PASSWORD"),
+    }
+    for partner, path, sha256 in delivered:
+        parcel = readers[partner]([path])[path]
+        assert hashlib.sha256(parcel).hexdigest() == sha256
+        with zipfile.ZipFile(io.BytesIO(parcel)) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+            rows = {file["name"]: file["rows"] for file in manifest["files"]}
+            movements = archive.read("movements.csv").decode().splitlines()
+            assert len(movements) - 1 == rows["movements.csv"] > 1000
+            assert rows["dwell.xml"] == 3
+            for file in manifest["files"]:
+                content = archive.read(file["name"])
+                assert hashlib.sha256(content).hexdigest() == file["sha256"]
+    assert len(mails("Your report railyard_RA_20260330")) >= 1
+
+    _, state, tasks = airflow.run(dag_id, timeout=600, day=day)
+    assert (state, tasks["report.deliver"]) == ("success", "skipped")
+
+
+def test_the_house_is_cleaned_and_nothing_is_missing(golden_scenario, airflow, warehouse):
+    dag_id = "ry17_lakehouse_maintenance"
+    run_id, state, tasks = airflow.run(dag_id, timeout=1500, thoroughly=True)
+    assert (state, set(tasks.values())) == ("success", {"success"})
+    warehouse.execute(
+        "SELECT key, (value->>'files_before')::int, (value->>'files_after')::int, value->>'files' "
+        "FROM ops.job_runs, jsonb_each(result) WHERE job = 'maintain-table' "
+        "AND job_run_id LIKE %s AND jsonb_typeof(value) = 'object'",
+        (f"{dag_id}/{run_id}/%",),
+    )
+    tables = {name: (before, after, files) for name, before, after, files in warehouse.fetchall()}
+    assert {"silver.wagon_event", "silver.consignment", "gold.wagon_eta"} < set(tables)
+    assert len(tables) >= 25
+    # Never more files than before. Fewer only if nobody has cleaned here yet.
+    assert all(before >= after for before, after, _ in tables.values())
+
+
+def test_a_forecast_from_the_middle_of_the_weekend(golden_scenario, airflow, warehouse):
+    """The lake check compares it with what happened. Here: the same question, the same answer.
+
+    After the cleaning, which throws away forecasts that are more than a month old.
+    """
+    answers = []
+    for _ in range(2):
+        _, state, tasks = airflow.run("ry14_wagon_eta_planner", timeout=600, at=FORECAST)
+        assert (state, tasks["export_mart"]) == ("success", "success")
+        warehouse.execute(
+            "SELECT count(*), count(eta_ts), count(*) FILTER (WHERE at_risk), "
+            "md5(string_agg(wagon_no || coalesce(eta_ts::text, '-'), ',' ORDER BY wagon_no)) "
+            "FROM mart.wagon_eta WHERE as_of = %s",
+            (FORECAST,),
+        )
+        answers.append(warehouse.fetchone())
+    wagons, with_eta, at_risk, _ = answers[0]
+    assert answers[0] == answers[1]
+    assert wagons > 500
+    assert with_eta > 0.95 * wagons
+    assert 0 < at_risk < wagons / 2
+    assert mails("wagons at risk")
+
+
 def test_the_sentinel_has_an_opinion_on_everything(golden_scenario, airflow, warehouse):
     run_id, state, tasks = airflow.run("ry15_dq_sentinel")
     checks = {task: state for task, state in tasks.items() if task.startswith("check_")}
@@ -353,7 +497,7 @@ def test_dashboards_can_read_and_nothing_else(golden_scenario):
 
 def test_nothing_failed_on_the_way(airflow):
     """Also the runs that nobody has asked for, such as those right after the stack has started."""
-    since = datetime.now(UTC) - timedelta(minutes=40)
+    since = datetime.now(UTC) - timedelta(minutes=70)
     failed = airflow.call(
         "GET", "dags/~/dagRuns", params={"state": "failed", "start_date_gte": since.isoformat()}
     )

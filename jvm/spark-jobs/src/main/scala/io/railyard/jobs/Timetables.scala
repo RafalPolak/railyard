@@ -105,7 +105,15 @@ object ScheduleEffective extends SparkJob {
       last <- newest.toSeq
       day <- 1L to first.until(last, ChronoUnit.DAYS) + HorizonDays
     } yield first.plusDays(day)
+    records.unpersist()
+    rebuild(context, dates)
+  }
 
+  /** Some days from all timetable records. */
+  private[jobs] def rebuild(context: JobContext, dates: Seq[LocalDate]): JobResult = {
+    val spark = context.spark
+    import spark.implicits._
+    val records = Tables.Timetables.records.read(spark).persist()
     val trains = TimetableState.effective(TimetableState.on(dates.toDF("service_date"), records))
     val planned = plan(spark, trains, context.reference.crosswalk(spark))
     val (rows, rejects) = Outcome.settle(planned, Tables.Timetables) { trips =>

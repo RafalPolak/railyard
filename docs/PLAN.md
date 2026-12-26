@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 to 4 are implemented; what they changed is marked *(Phase 0)* to *(Phase 4)* |
+| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 to 5 are implemented; what they changed is marked *(Phase 0)* to *(Phase 5)* |
 | **Date** | 2026-12-18 |
 | **Scope** | Batch and micro-batch data platform for rail freight data (timetables, wagon movements, train running, delays) |
 | **Stack** | Apache Airflow 3.4 · Java 21 · Scala 2.13 / Apache Spark 4.1 · Apache Iceberg · FTP/SFTP · Kafka · PostgreSQL · Docker Compose |
@@ -273,6 +273,8 @@ The Spark 3.5 fallback was not needed.
 | 0013 | Silver is computed again for affected days, not patched *(Phase 2)* |
 | 0014 | Watermarks that the DAG commits, instead of streaming checkpoints *(Phase 3)* |
 | 0015 | Metrics by OpenTelemetry, lineage from the job contract, results straight from the warehouse *(Phase 4)* |
+| 0016 | The past is changed on branches, and a change can be taken back *(Phase 5)* |
+| 0017 | Forecasts read the lake as it was, and let wagons compete for trains *(Phase 5)* |
 
 ---
 
@@ -388,10 +390,10 @@ Reference master data lives in schema `ref` (locations, crosswalk, wagon types, 
 | `train_otp_daily` | date × RU × route | trains, % on time ≤ 5 min / ≤ 15 min, mean and p90 delay, cancellations |
 | `delay_cause` | part of a delay | cause, root cause, culprit train, bad weather *(Phase 4)*; the source of the next table |
 | `delay_attribution_daily` | date × kind × cause group × responsible party | primary and secondary minutes, weather-flagged minutes |
-| `wagon_trip` | wagon trip | origin, destination, yards visited, planned vs actual transit |
-| `wagon_eta_current` | wagon (as-of) | current location, next train, ETA, confidence, `at_risk` |
-| `wagon_utilisation_weekly` | wagon type × week | loaded / empty share, idle days |
+| `wagon_eta` | wagon × forecast | current location, next train, ETA, ETA without the trouble, confidence, risk and its reason *(Phase 5: all forecasts; the newest one is in `mart.wagon_eta`)* |
 | `mart.dq_scorecard` | question × hour | status, observed, expected *(Phase 4: only in Postgres, where its inputs are)* |
+
+*(Phase 5)* `wagon_trip` and `wagon_utilisation_weekly` were not built: no DAG and no dashboard asks for them.
 
 **Partitioning:** event tables by `days(event_ts)`, sorted by `(location_id, train_uid)` for pruning. Hourly writes produce small files; `ry17` compacts them.
 
@@ -433,7 +435,7 @@ flowchart BT
 | `simulator` | Java | §5.3 | Virtual threads for real-time publishing; seeded `RandomGenerator` |
 | `spark-common` | Scala | `SparkJob` template, `JobContext` (run id, interval, as-of, injected `Clock`), `IcebergIO` (read, merge, overwrite, branch, fast-forward), DQ DSL, structured logging | Template Method: `parseArgs → session → run(ctx) → result → exit code` |
 | `spark-jobs` | Scala | One object per job (table below) | Each job = **pure** `transform(inputs): outputs` on DataFrames + a thin `run` for I/O |
-| `planner` | Scala | CSA earliest-arrival over a time-dependent connection list, with minimum connection time per yard | Pure; property- and oracle-tested; used inside Spark `mapPartitions` |
+| `planner` | Scala | CSA earliest-arrival over a time-dependent connection list, with minimum connection time per yard | Pure; property- and oracle-tested; used on the driver, because wagons compete for places *(Phase 5)* |
 | `db-migrations` | SQL | Flyway migrations, run by a one-shot `db-migrate` container | Versioned schema |
 
 **Java/Scala interop:** Scala Spark jobs call the Java parsers inside `mapPartitions` over `binaryFile` input, and use `WagonNumber` validation from `domain`. One implementation of the domain rules serves the CLI, the simulator's contract tests and Spark.
@@ -453,12 +455,13 @@ flowchart BT
 | `train-running-silver` | bronze + schedule_effective → silver.train_running | ry11 |
 | `yard-dwell-gold` | silver.wagon_event → gold.yard_* | ry12 |
 | `otp-gold`, `delay-attribution-gold` | silver.* → gold.train_otp_daily, gold.delay_attribution_daily | ry13 |
-| `wagon-eta-gold` | silver.* (as-of) + planner → gold.wagon_eta_current | ry14 |
+| `consignments-silver` | legacy database → silver.consignment *(Phase 5)* | ry10 |
+| `wagon-eta-gold` | silver.* (as-of) + planner → gold.wagon_eta | ry14 |
 | `dq-audit --dataset <t> --branch <b>` | runs DQ rules against a branch | WAP DAGs |
 | `publish --tables … --branch <b>` | fast-forward main, drop branch | WAP DAGs |
 | `mart-export --table <t>` | gold → Postgres mart (staging + swap) | ry12, ry13, ry14, ry15 |
-| `reprocess`, `rollback` | per-day rebuild, snapshot rollback | ry16 |
-| `maintenance --action …` | compaction, expiry, orphan removal | ry17 |
+| `reprocess-prepare`, `-replay`, `-day`, `-compare`, `-finish`, `-undo` | rebuild on branches, publish or drop, rollback *(Phase 5)* | ry16 |
+| `maintain-table` | old rows, compaction, expiry, orphan removal, for one table | ry17 |
 | `outbound-extract --partner <p>` | gold → outbound files | ry18 |
 
 ### 7.3 The job contract (ADR-0007)
@@ -563,7 +566,7 @@ airflow/src/railyard_airflow/
 | Connection id | Type | Local target |
 |---|---|---|
 | `ftp_partner_a`, `ftp_partner_b`, `ftp_registry` | ftp | `ftp` container (one account each) |
-| `sftp_infra_manager` | sftp | `sftp` container |
+| `sftp_infra_manager`, `sftp_partner_c` | sftp | `sftp` container (one account each; partner C only receives, *Phase 5*) |
 | `object_store` | aws (with `endpoint_url` extra) | `seaweedfs:8333` |
 | `warehouse` | postgres | `warehouse-postgres` |
 | `lake_catalog` | postgres | `warehouse-postgres`, database `iceberg_catalog` *(Phase 2)* |
@@ -572,6 +575,8 @@ airflow/src/railyard_airflow/
 | `weather_api`, `rinf_api` | http | WireMock (offline) or the live API |
 | `sim_admin` | http | `simulator:8080` |
 | `smtp_default` | smtp | `mailpit:1025` |
+| `airflow_api` | http | `airflow-apiserver:8080`, an account that can only read *(Phase 4)* |
+| `airflow_db` | postgres | `airflow-postgres`, only passed on to the container that cleans it *(Phase 5)* |
 
 Locally, connections come from `AIRFLOW_CONN_*` variables in a git-ignored `.env`, generated from `.env.example` by `just init`. In production a secrets backend replaces them, with no code change.
 
@@ -582,6 +587,7 @@ Locally, connections come from `AIRFLOW_CONN_*` variables in a git-ignored `.env
 | `weather_api` | 2 | API rate limit |
 | `spark_jobs` | 2 *(Phase 2)* | Laptop RAM/CPU: concurrent Spark containers |
 | `reprocessing` | 2 | Reprocessing blast radius |
+| `maintenance` | 1 | Housekeeping, one table after the other *(Phase 5)* |
 
 Pools are imported from `pools.json` by `airflow-init`.
 
@@ -968,6 +974,8 @@ pin_snapshots (Iceberg snapshot ids as of logical_date: schedule_effective, trai
   ──► new_at_risk? (short_circuit) ──► email_digest
 ```
 
+*(Phase 5)* The steps from `pin_snapshots` to `detect_missed_connections` are one Spark job. It finds the snapshots of the run's time itself and names them in its result. Destinations come from consignment notes, a new table of the legacy database. Trains have room for only so many wagons, and wagons take the places in the order in which they are ready: without that, every fourth forecast named the wrong train. The DAG can also forecast from a moment in the past (`at`).
+
 **Key pattern: reproducible runs.** Every read uses `TIMESTAMP AS OF` (pinned snapshot ids), so a rerun next week gives the same answer as the original run. `ry17` snapshot retention must exceed this window.
 **Tests.** Planner oracle test: CSA must equal brute-force Dijkstra on thousands of random small networks (ScalaCheck). Monotonicity: adding a connection never makes the earliest arrival later. No-route case.
 
@@ -1005,6 +1013,8 @@ validate_request (≤ 31 days; no future dates; domain/mode compatible) ──�
   ──► audit_log (ops.reprocessing_log) ──► notify
 ```
 
+*(Phase 5, ADR-0016)* The work is done on branches, so nothing has to be rolled back if it is implausible: the branches are dropped. A dry run does all the work and shows what would change. A published reprocessing can be taken back with the mode `undo`. The event is one of its own, `silver.reprocessed`, because the silver assets also say how fresh the data is. `reprocess_day` for all days and `verify` (`compare`) run after an optional `replay_files`.
+
 **Shows.** Params forms; emitting asset events by hand so recomputation propagates through the normal graph without hard-wired triggers; dry-run mode.
 **Patterns.** Replay from immutable raw; compensating rollback; limited blast radius; audit trail.
 
@@ -1022,6 +1032,8 @@ tables_from_catalog ──► rewrite_data_files.expand(table) ──► rewrite
   ──► airflow_db_clean (Airflow image container running `airflow db clean`) ──► vacuum_analyze_marts
 ```
 
+*(Phase 5)* One container per table does everything for it, instead of one per table and action: a hundred container starts would take longer than the work. It starts at 03:40, between two forecasts, and leaves tables with an open draft alone.
+
 **Shows.** Operations as code; mapping over a runtime list; CLI tools in containers (tasks cannot touch the metadata DB directly); a pool so maintenance never competes with ry12–ry14.
 
 ---
@@ -1037,6 +1049,8 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
   ──► deliver.expand (SFTP upload as *.part, then rename; skip if already in ops.delivery_ledger)
   ──► notify_partners (email)
 ```
+
+*(Phase 5)* The third partner has an SFTP mailbox of its own. A wagon belongs to whoever kept it at the time of the event (SCD2). If a day has changed since the delivery, the partner gets a new version (`_R1`). If there were no figures for a week, the DAG skips itself instead of waiting.
 
 **Shows.** Custom timetable (`next_dagrun_info`, `infer_manual_data_interval`, serialization); completeness sensor; mapping per partner.
 **Patterns.** Delivery ledger (outbox); atomic, idempotent remote publish.
@@ -1089,7 +1103,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
   - *Signal box*: platform health, DAG success and duration, pool usage;
   - *Inspection*: DQ scorecard, quarantine rates per partner;
   - *Yard*: dwell, hump throughput, track occupancy;
-  - *Network*: OTP, delay attribution; at-risk wagons follow with `ry14`.
+  - *Network*: OTP, delay attribution, wagons at risk.
 
 ### 10.6 Security
 
@@ -1225,7 +1239,7 @@ railyard/
 │   ├── pyproject.toml  requirements.txt  requirements-dev.txt
 │   ├── dags/
 │   │   ├── ry01_signal_check.py … ry18_partner_outbound.py
-│   │   └── config/{sources.yaml, slos.yaml, partners.yaml, calendars/}
+│   │   └── config/{sources.yaml, slos.yaml, partners.yaml (with the calendar), retention.yaml}
 │   ├── src/railyard_airflow/      # §8.2
 │   └── tests/{unit,dags,component,integration}/
 ├── jvm/
@@ -1298,7 +1312,7 @@ Vertical slices: every phase ends with something runnable and with all coverage 
 | **2 Receiving & ingestion** ✅ | L | `parsers`, `ingest-cli`, `spark-common` (job framework, IcebergIO, DQ v1), bronze + silver jobs; plugin package (operator, trigger, factory, task-group template, registry hook). **ry04–ry08** | First E2E: landing → silver for the golden scenario |
 | **3 Enrichment & advanced sources** ✅ | M | WireMock mappings, TMS seed + change generator, Kafka streaming job. **ry09–ry11** | Backfill of ry09 over the scenario; SCD2 and streaming idempotency tests |
 | **4 Gold & quality** ✅ | L | WAP, DQ v2 (invariants), mart export, Grafana dashboards, OpenLineage + Marquez. **ry12, ry13, ry15** | Gold vs ground truth within tolerance; DQ scorecard live |
-| **5 Expert** | L | `planner` (CSA), **ry14, ry16, ry17, ry18**, custom timetable plugin | Reproducible ETA reruns; reprocess + rollback demo; outbound delivered idempotently |
+| **5 Expert** ✅ | L | `planner` (CSA), **ry14, ry16, ry17, ry18**, custom timetable plugin | Reproducible ETA reruns; reprocess + rollback demo; outbound delivered idempotently |
 | **6 Hardening** | M | End-to-end runs of the scenarios `storm`, `partner_outage`, `schema_drift`; 10× performance run; chaos tests; mutation testing; security scans; runbooks; README walkthrough | All success criteria S1–S6 met |
 
 **Suggested implementation order within each phase:** contract → domain/pure logic (test-first) → job → DAG wiring → E2E assertion → docs.

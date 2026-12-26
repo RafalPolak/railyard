@@ -38,10 +38,7 @@ object WagonEventsSilver extends SparkJob {
     var affected = Seq.empty[LocalDate]
     val (rows, rejects) = Outcome.settle(movements.map(conform(_, crosswalk)), Tables.WagonEvents) {
       reports =>
-        Tables.WagonReport.insertNew(
-          reports.toDF(),
-          Seq("source", "wagon_no", "event_type", "location_id", "event_ts")
-        )
+        Tables.WagonReport.insertNew(reports.toDF(), ReportKey)
         affected = affectedDates(reports.toDF()).as[LocalDate].collect().toSeq.sorted
     }
     if (affected.nonEmpty) {
@@ -52,6 +49,41 @@ object WagonEventsSilver extends SparkJob {
     }
     JobResult(rowsIn = rows + rejects, rowsOut = rows, rowsRejected = rejects, affectedDates = affected)
   }
+
+  /** One day from all bronze records, as if they had just arrived (ry16). The neighbours are read as well,
+    * but not written: somebody else may be rebuilding them at the same time.
+    */
+  private[jobs] def rebuild(context: JobContext, day: LocalDate): JobResult = {
+    val spark = context.spark
+    import spark.implicits._
+    val crosswalk = context.reference.crosswalk(spark)
+    // Local clocks are up to a day away from UTC
+    val around = to_date(coalesce($"event_ts", $"event_local".cast("timestamp")))
+      .between(day.minusDays(2), day.plusDays(2))
+    val movements = Tables.WagonEvents.records.read(spark).where(around).as[WagonMovementRow]
+    val outcomes = movements.map(conform(_, crosswalk)).persist()
+    // Every record belongs to one day, also if its time is a local one or it is refused. So nobody else judges it too.
+    val own = movements.where(to_date(coalesce($"event_ts", $"event_local".cast("timestamp"))) === day)
+    Rejects.replace(own.flatMap(conform(_, crosswalk).reject.toList), own.toDF(), name, Tables.WagonEvents)
+    val neighbourhood = Seq(day.minusDays(1), day, day.plusDays(1))
+    val reports = FirstOf(
+      outcomes.flatMap(_.row.toList).toDF().where(onDays(neighbourhood)),
+      ReportKey,
+      $"reported_ts",
+      $"track"
+    )
+      .persist()
+    val today = onDays(Seq(day))
+    Tables.WagonReport.replaceWhere(reports.where(today), today)
+    val events = survivors(reports).where(today).persist()
+    Tables.WagonEvent.replaceWhere(events, today)
+    val result =
+      JobResult(rowsIn = reports.where(today).count(), rowsOut = events.count(), affectedDates = Seq(day))
+    Seq(outcomes, reports, events).foreach(_.unpersist())
+    result
+  }
+
+  private val ReportKey = Seq("source", "wagon_no", "event_type", "location_id", "event_ts")
 
   private[jobs] def conform(
       movement: WagonMovementRow,

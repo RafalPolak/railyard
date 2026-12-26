@@ -1,0 +1,6 @@
+- { name: number_is_unique, type: unique, columns: [consignment_no], severity: BLOCKING }
+- { name: wagon_number_has_12_digits, type: matches, column: wagon_no, regex: "^[0-9]{12}$", severity: BLOCKING }
+# Without a destination we know there is no forecast for this wagon, but the others still get theirs.
+- { name: origin_is_known, type: not_null, column: origin_id, severity: WARN }
+- { name: destination_is_known, type: not_null, column: destination_id, severity: WARN }
+- { name: goes_somewhere_else, type: holds, condition: "origin_id <> destination_id", severity: WARN }

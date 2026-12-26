@@ -1,0 +1,31 @@
+# How long ry17_lakehouse_maintenance keeps what, in days.
+lake:
+  # Also how long a forecast can be repeated (ry14) and a reprocessing undone (ry16).
+  keep_days: 7
+  keep_snapshots: 10
+  # Files that no snapshot knows. Never less than the longest job, or it would lose files that it is still writing.
+  orphans_after_days: 3
+  rows:
+    - { table: gold.wagon_eta, column: as_of, days: 30 }
+    - { table: audit.dq_results, column: checked_at, days: 180 }
+
+landing:
+  # Raw files. After that, ry16 can only rebuild from bronze.
+  - { prefix: timetables/, days: 90 }
+  - { prefix: wagon_events/, days: 90 }
+  - { prefix: delay_reports/, days: 90 }
+  - { prefix: weather/, days: 90 }
+  - { prefix: inbox/, days: 90 }
+  - { prefix: manifests/, days: 90 }
+  - { prefix: quarantine/, days: 30 }
+  # Lists that tasks have left for each other
+  - { prefix: work/, days: 7 }
+
+warehouse:
+  - { table: ops.health_check, column: checked_at, days: 90 }
+  - { table: mart.dq_scorecard, column: checked_at, days: 90 }
+
+# What ry04 has moved to the archive folders of the partners' servers
+remote_archive_days: 30
+# Runs, task instances and logs in Airflow's own database
+airflow_runs_days: 60

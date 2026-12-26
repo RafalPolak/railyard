@@ -1,9 +1,12 @@
 """Point Airflow at a throwaway home before anything imports it."""
 
+import io
 import json
 import os
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -13,6 +16,7 @@ DAGS_DIR = Path(__file__).parents[1] / "dags"
 os.environ |= {
     "AIRFLOW_HOME": str(_home),
     "AIRFLOW__CORE__DAGS_FOLDER": str(DAGS_DIR),
+    "AIRFLOW__CORE__PLUGINS_FOLDER": str(DAGS_DIR.parent / "plugins"),
     "AIRFLOW__CORE__LOAD_EXAMPLES": "false",
     "AIRFLOW__CORE__UNIT_TEST_MODE": "true",
     "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN": f"sqlite:///{_home / 'airflow.db'}",
@@ -60,10 +64,12 @@ def warehouse():
 
 
 class FakeS3:
-    """The five calls of S3Hook that we use, on a dictionary."""
+    """The calls of S3Hook that we use, on a dictionary."""
 
     def __init__(self):
         self.objects = {}
+        #: When a file was stored, if that matters
+        self.stored = {}
 
     def load_file_obj(self, file, key, bucket, replace=False):
         self.objects[key] = file.read()
@@ -80,6 +86,17 @@ class FakeS3:
 
     def read_key(self, key, bucket):
         return self.objects[key].decode()
+
+    def get_key(self, key, bucket):
+        return SimpleNamespace(get=lambda: {"Body": io.BytesIO(self.objects[key])})
+
+    def get_file_metadata(self, prefix, bucket):
+        keys = [key for key in self.objects if key.startswith(prefix)]
+        return [{"Key": k, "LastModified": self.stored.get(k, datetime.now(UTC))} for k in keys]
+
+    def delete_objects(self, bucket, keys):
+        for key in keys:
+            del self.objects[key]
 
 
 @pytest.fixture

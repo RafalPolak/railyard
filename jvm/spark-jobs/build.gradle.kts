@@ -6,6 +6,7 @@ plugins {
 dependencies {
     implementation(project(":domain"))
     implementation(project(":parsers"))
+    implementation(project(":planner"))
     implementation(project(":spark-common"))
     // Not part of the Spark image, so it travels with our jars. What Spark has already stays out.
     implementation(libs.spark.kafka) {

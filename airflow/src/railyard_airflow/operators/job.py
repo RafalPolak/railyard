@@ -116,7 +116,9 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
 
     def execute(self, context: Any) -> dict[str, Any] | None:
         ti, dag_run = context["ti"], context["dag_run"]
-        job_run_id = f"{ti.dag_id}/{ti.run_id}/{ti.task_id}/{ti.try_number}"
+        # Mapped tasks have the same name, and each of them is a run of its own.
+        task_id = ti.task_id if ti.map_index < 0 else f"{ti.task_id}[{ti.map_index}]"
+        job_run_id = f"{ti.dag_id}/{ti.run_id}/{task_id}/{ti.try_number}"
         as_of = dag_run.run_after.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.command = [
             self.job,

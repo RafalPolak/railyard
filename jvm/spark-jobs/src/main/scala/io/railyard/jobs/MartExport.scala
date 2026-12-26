@@ -72,7 +72,11 @@ object MartExport extends SparkJob {
     s"mart.staging_${context.args.branch}_${table.name.stripPrefix("gold.")}"
 
   private def daysOf(table: LakeTable, rows: DataFrame, dates: Seq[LocalDate]): DataFrame =
-    if (dates.isEmpty) rows else rows.where(to_date(col(GoldTables.DayOf(table.name))).isin(dates: _*))
+    if (GoldTables.NewestOnly(table.name)) {
+      val when = GoldTables.DayOf(table.name)
+      rows.where(col(when) === rows.select(max(when)).head().get(0))
+    } else if (dates.isEmpty) rows
+    else rows.where(to_date(col(GoldTables.DayOf(table.name))).isin(dates: _*))
 
   private def swap(connection: Connection, loads: Seq[Load], dates: Seq[LocalDate]): Unit = {
     connection.setAutoCommit(false)
@@ -85,7 +89,7 @@ object MartExport extends SparkJob {
           case date              => date
         }
         val some =
-          if (dates.isEmpty) ""
+          if (dates.isEmpty || GoldTables.NewestOnly(load.table.name)) ""
           else dates.map(date => s"DATE '$date'").mkString(s" WHERE $day IN (", ", ", ")")
         execute(connection, s"DELETE FROM ${load.mart}$some")
         execute(

@@ -13,12 +13,15 @@ from railyard_airflow.task_groups.ingest import SPARK
 
 TABLES = ["gold.yard_dwell_daily", "gold.yard_track_occupancy_hourly"]
 
+#: The domains whose past matters here
+MADE_OF = ["wagon_events"]
+
 
 @dag(
     # On new wagon events, and at least once a day
     schedule=AssetOrTimeSchedule(
         timetable=CronTriggerTimetable("0 2 * * *", timezone="UTC"),
-        assets=[assets.SILVER["wagon_events"]],
+        assets=assets.SILVER["wagon_events"] | assets.REPROCESSED,
     ),
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
@@ -34,9 +37,11 @@ TABLES = ["gold.yard_dwell_daily", "gold.yard_track_occupancy_hourly"]
     ),
 )
 def ry12_yard_dwell_mart():
-    @task
+    @task.short_circuit
     def affected_dates(triggering_asset_events=None, params=None, dag_run=None) -> list[str]:
-        return gold.affected_dates(triggering_asset_events, params["dates"], dag_run.run_after)
+        return gold.affected_dates(
+            triggering_asset_events, params["dates"], dag_run.run_after, MADE_OF
+        )
 
     def job(task_id, name, outlets=(), **params) -> RailyardJobOperator:
         return RailyardJobOperator(

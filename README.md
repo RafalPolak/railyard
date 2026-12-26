@@ -5,9 +5,10 @@ FTP, SFTP, Kafka, a database and HTTP APIs, and routes them through a lakehouse 
 
 **Stack:** Airflow 3 · Java 21 · Scala 2.13 on Spark 4.1 · Apache Iceberg · PostgreSQL · Docker Compose
 
-**Status:** Phases 0 to 4 of the [plan](docs/PLAN.md) work: the stack, a simulator that produces the feeds, and fourteen DAGs
+**Status:** Phases 0 to 5 of the [plan](docs/PLAN.md) work: the stack, a simulator that produces the feeds, and all eighteen DAGs
 that bring them from FTP, SFTP, Kafka, a database and an HTTP API to audited results: how long wagons wait in the yards,
-which trains were late, and why. Dashboards, lineage and a watchdog for the data are part of it. Forecasts come next.
+which trains were late and why, and when each wagon will arrive. Partners get reports, the past can be corrected, and the
+platform cleans up after itself. What is left is hardening.
 
 ## Quick start
 
@@ -35,7 +36,9 @@ Then open Airflow at <http://localhost:8080>. The user is `admin`; the password 
 5. `ry12_yard_dwell_mart` and `ry13_delay_attribution_otp` start by themselves when the data is there. With `just up-all`
    instead of `just up` you can look at the results in Grafana, at <http://localhost:3000>. They are compared with what the
    simulator knows by `just e2e`.
-6. See what came out: `ops.file_registry` and `ops.job_runs` in the warehouse, broken files in the mails, and the silver
+6. Ask for a forecast: trigger `ry14_wagon_eta_planner` with *Moment of the forecast* `2026-03-28T10:00:00Z`, and
+   `ry18_partner_outbound` with the day `2026-03-30` to send the partners their reports.
+7. See what came out: `ops.file_registry` and `ops.job_runs` in the warehouse, broken files in the mails, and the silver
    and gold tables with `just sql`. The [runbook](docs/runbooks/local-stack.md) has the addresses.
 
 ## Everyday commands

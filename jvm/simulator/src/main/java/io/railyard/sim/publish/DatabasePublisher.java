@@ -10,6 +10,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -20,7 +21,8 @@ final class DatabasePublisher implements Publisher {
 
     /** Table to its statement. The order of the parameters is the alphabetical order of the columns. */
     private static final Map<String, String> UPSERTS = Map.of(
-            "wagon", """
+            "wagon",
+            """
                     MERGE INTO tms.wagon t
                     USING (SELECT CAST(? AS timestamp with time zone) AS changed_at, CAST(? AS numeric(5, 1)) AS payload_t,
                                   CAST(? AS varchar(10)) AS type_code, CAST(? AS varchar(12)) AS wagon_no) s
@@ -32,8 +34,26 @@ final class DatabasePublisher implements Publisher {
                     WHEN NOT MATCHED THEN INSERT (wagon_no, type_code, payload_t, changed_at, updated_at)
                         VALUES (s.wagon_no, s.type_code, s.payload_t, s.changed_at, current_timestamp)
                     """,
-            "wagon_keeper", period("wagon_keeper", "keeper_code"),
-            "maintenance_status", period("maintenance_status", "status"));
+            "consignment",
+            """
+                    MERGE INTO tms.consignment t
+                    USING (SELECT CAST(? AS varchar(12)) AS consignment_no, CAST(? AS varchar(7)) AS destination_code,
+                                  CAST(? AS varchar(7)) AS origin_code,
+                                  CAST(? AS timestamp with time zone) AS released_at, CAST(? AS varchar(12)) AS wagon_no) s
+                    ON t.consignment_no = s.consignment_no
+                    WHEN MATCHED AND (t.wagon_no <> s.wagon_no OR t.destination_code <> s.destination_code
+                                      OR t.origin_code <> s.origin_code OR t.released_at <> s.released_at) THEN
+                        UPDATE SET wagon_no = s.wagon_no, destination_code = s.destination_code,
+                                   origin_code = s.origin_code, released_at = s.released_at, updated_at = current_timestamp
+                    WHEN NOT MATCHED THEN
+                        INSERT (consignment_no, wagon_no, origin_code, destination_code, released_at, updated_at)
+                        VALUES (s.consignment_no, s.wagon_no, s.origin_code, s.destination_code, s.released_at,
+                                current_timestamp)
+                    """,
+            "wagon_keeper",
+            period("wagon_keeper", "keeper_code"),
+            "maintenance_status",
+            period("maintenance_status", "status"));
 
     private final Connection connection;
     private final Map<String, PreparedStatement> statements = new HashMap<>();
@@ -92,7 +112,8 @@ final class DatabasePublisher implements Publisher {
     }
 
     private void delete(String wagon) throws SQLException {
-        for (String table : UPSERTS.keySet()) {
+        // Its consignment notes stay: they are business papers and not properties of the wagon.
+        for (String table : List.of("wagon", "wagon_keeper", "maintenance_status")) {
             try (PreparedStatement delete =
                     connection.prepareStatement("DELETE FROM tms." + table + " WHERE wagon_no = ?")) {
                 delete.setString(1, wagon);

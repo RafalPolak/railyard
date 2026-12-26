@@ -242,4 +242,40 @@ class FleetHistoryTest extends JobSuite {
     val lost = context().copy(settings = Map.empty)
     (the[IllegalArgumentException] thrownBy FleetExtract.run(lost)).getMessage should include("TMS_JDBC_URL")
   }
+
+  // --- Consignment notes -----------------------------------------------------------------------
+
+  private val notes = Clean.rows.filter(_.table == "consignment")
+
+  private def loadNotes(watermark: String = "{}"): JobResult = runWith(ConsignmentsSilver, watermark)
+
+  test("every consignment note arrives once, with places that we know") {
+    write(notes)
+    val first = loadNotes()
+    first.checks.filterNot(_.passed) shouldBe empty
+    val truth = Clean
+      .truth("consignments.csv")
+      .map { row =>
+        (
+          row("wagon_no"),
+          row("origin_location_id").toInt,
+          row("destination_location_id").toInt,
+          Instant.parse(row("released_at"))
+        )
+      }
+      .toSet
+    table("silver.consignment")
+      .select("wagon_no", "origin_id", "destination_id", "released_at")
+      .as[(String, Int, Int, Instant)]
+      .collect()
+      .toSet shouldBe truth
+
+    val watermark = first.details("watermark").toString
+    an[NoNewData] should be thrownBy loadNotes(s"""{"watermark": $watermark}""")
+    execute("INSERT INTO tms.consignment VALUES ('CN1', '310453753397', 'XA10110', 'XA99999', now(), now())")
+    val second = loadNotes(s"""{"watermark": $watermark}""")
+    second.checks.filterNot(_.passed).map(_.check) shouldBe Seq("destination_is_known")
+    table("silver.consignment").where("consignment_no = 'CN1' AND destination_id IS NULL").count() shouldBe 1
+    table("silver.consignment").count() shouldBe truth.size + 1
+  }
 }

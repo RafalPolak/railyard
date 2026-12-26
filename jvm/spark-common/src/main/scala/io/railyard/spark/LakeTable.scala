@@ -1,5 +1,7 @@
 package io.railyard.spark
 
+import java.time.Instant
+
 import org.apache.spark.sql.{Column, DataFrame, SparkSession}
 import org.apache.spark.sql.functions.{col, lit}
 import org.apache.spark.sql.types.StructType
@@ -31,6 +33,29 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     createIfMissing(spark)
     Lineage.reads(LakeConfig.Catalog, name)
     spark.table(qualified)
+  }
+
+  /** The snapshot that readers saw at a moment, also if it was rolled back later. Nothing if the table had no
+    * data yet.
+    */
+  def snapshotAt(spark: SparkSession, moment: Instant): Option[Long] = {
+    createIfMissing(spark)
+    spark
+      .table(s"$qualified.history")
+      .where(col("made_current_at") <= moment)
+      .orderBy(col("made_current_at").desc)
+      .select("snapshot_id")
+      .head(1)
+      .headOption
+      .map(_.getLong(0))
+  }
+
+  /** The table as it was then. */
+  def readSnapshot(spark: SparkSession, snapshot: Option[Long]): DataFrame = {
+    Lineage.reads(LakeConfig.Catalog, name)
+    snapshot.fold(spark.table(qualified).limit(0))(id =>
+      spark.sql(s"SELECT * FROM $qualified VERSION AS OF $id")
+    )
   }
 
   private def columnsOf(rows: DataFrame): DataFrame = rows.select(schema.fieldNames.map(rows(_)).toSeq: _*)
@@ -110,6 +135,60 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     columnsOf(rows).writeTo(s"$qualified.branch_$branch").overwrite(condition)
   }
 
+  /** Lets a session with `spark.wap.branch` write to its branch, which starts at the published state. */
+  def openBranch(spark: SparkSession, branch: String): Unit = {
+    createIfMissing(spark)
+    spark.sql(s"ALTER TABLE $qualified SET TBLPROPERTIES ('write.wap.enabled' = 'true')")
+    dropBranch(spark, branch)
+    spark.sql(s"ALTER TABLE $qualified CREATE BRANCH $branch RETAIN 7 DAYS")
+    ()
+  }
+
+  def dropBranch(spark: SparkSession, branch: String): Unit = {
+    spark.sql(s"ALTER TABLE $qualified DROP BRANCH IF EXISTS $branch")
+    ()
+  }
+
+  def hasBranch(spark: SparkSession, branch: String): Boolean = refersTo(spark, branch).isDefined
+
+  /** The snapshot that readers see now. */
+  def current(spark: SparkSession): Option[Long] = {
+    createIfMissing(spark)
+    refersTo(spark, "main")
+  }
+
+  private def refersTo(spark: SparkSession, ref: String): Option[Long] =
+    spark
+      .table(s"$qualified.refs")
+      .where(col("name") === ref)
+      .select("snapshot_id")
+      .head(1)
+      .headOption
+      .map(_.getLong(0))
+
+  def hasSnapshot(spark: SparkSession, id: Long): Boolean =
+    !spark.table(s"$qualified.snapshots").where(col("snapshot_id") === id).isEmpty
+
+  /** Readers see an earlier state again. What was written since stays in the history until it expires. */
+  def rollbackTo(spark: SparkSession, id: Long): Unit = {
+    Lineage.writes(LakeConfig.Catalog, name)
+    spark.sql(s"CALL ${LakeConfig.Catalog}.system.rollback_to_snapshot('$qualified', $id)")
+    ()
+  }
+
+  /** Deletes all rows with one of these values. Row by row, so they need not fill whole partitions.
+    *
+    * @param also
+    *   an SQL condition that they have to fulfil too
+    */
+  def deleteAll(spark: SparkSession, column: String, values: Seq[String], also: String = "true"): Unit = {
+    createIfMissing(spark)
+    Lineage.writes(LakeConfig.Catalog, name)
+    val list = values.map(value => "'" + value.replace("'", "''") + "'").mkString(", ")
+    if (values.nonEmpty) spark.sql(s"DELETE FROM $qualified WHERE $column IN ($list) AND $also")
+    ()
+  }
+
   def readDraft(spark: SparkSession, branch: String): DataFrame = {
     Lineage.reads(LakeConfig.Catalog, name)
     spark.table(s"$qualified.branch_$branch")
@@ -120,7 +199,7 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     */
   def publish(spark: SparkSession, branch: String): Boolean = {
     createIfMissing(spark)
-    val exists = !spark.table(s"$qualified.refs").where(col("name") === branch).isEmpty
+    val exists = hasBranch(spark, branch)
     if (exists) {
       Lineage.writes(LakeConfig.Catalog, name)
       spark.sql(s"CALL ${LakeConfig.Catalog}.system.fast_forward('$qualified', 'main', '$branch')")

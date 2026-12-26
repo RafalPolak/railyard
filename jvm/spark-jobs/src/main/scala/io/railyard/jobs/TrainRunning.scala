@@ -250,11 +250,19 @@ object TrainRunningSilver extends SparkJob {
   private val MostAnomalies = 20
 
   override def run(context: JobContext): JobResult = {
+    val schedule = Tables.ScheduleEffective.read(context.spark)
+    rebuild(
+      context,
+      (context.args.dates("affected_dates") ++ plannedMeanwhile(context.spark, schedule)).distinct.sorted
+    )
+  }
+
+  /** Some days from all their messages. */
+  private[jobs] def rebuild(context: JobContext, dates: Seq[LocalDate]): JobResult = {
     val spark = context.spark
     import spark.implicits._
     val messages = Tables.TrainRunning.read(spark)
     val schedule = Tables.ScheduleEffective.read(spark)
-    val dates = (context.args.dates("affected_dates") ++ plannedMeanwhile(spark, schedule)).distinct.sorted
     val onDates = $"service_date".isin(dates: _*)
 
     val codes = context.reference

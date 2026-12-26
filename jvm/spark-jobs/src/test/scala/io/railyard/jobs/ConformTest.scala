@@ -243,9 +243,19 @@ class ConformTest extends JobSuite {
       "yard-dwell-gold",
       "otp-gold",
       "delay-attribution-gold",
+      "consignments-silver",
+      "wagon-eta-gold",
       "dq-audit",
       "publish",
-      "mart-export"
+      "mart-export",
+      "reprocess-prepare",
+      "reprocess-replay",
+      "reprocess-day",
+      "reprocess-compare",
+      "reprocess-finish",
+      "reprocess-undo",
+      "maintain-table",
+      "outbound-extract"
     )
   }
 }

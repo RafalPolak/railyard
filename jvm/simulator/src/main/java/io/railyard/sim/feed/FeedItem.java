@@ -33,7 +33,7 @@ public sealed interface FeedItem {
     /**
      * A write to the legacy database.
      *
-     * @param table without its schema; one of {@code wagon}, {@code wagon_keeper}, {@code maintenance_status}
+     * @param table without its schema; one of {@code wagon}, {@code wagon_keeper}, {@code maintenance_status}, {@code consignment}
      * @param values the row by column name, or only {@code wagon_no} for a deletion. The database itself adds
      *     {@code updated_at}
      */

@@ -16,15 +16,23 @@ ANOMALY = {"train_uid": "60100/2026-03-27", "location_id": 1, "minutes": 34}
 
 
 def jobs(containers):
-    names = [name for name, _ in containers.runs]
+    """Without the consignments, which go their own way at the same time."""
+    names = [name for name, _ in containers.runs if name != "consignments-silver"]
     containers.runs.clear()
     return names
 
 
+def fleet_runs(containers):
+    return [run for run in containers.runs if run[0] != "consignments-silver"]
+
+
 @pytest.fixture
-def run_fleet(run_dag):
+def run_fleet(run_dag, containers):
     """On a day of its own choice: on Sundays at three the DAG does more than usual."""
     monday = pendulum.datetime(2026, 3, 30, 12, 0, tz="UTC")
+
+    # Consignments have nothing to do with most of these tests.
+    containers.idle.add("consignments-silver")
 
     def run(**conf):
         # Said explicitly, because dag.test() keeps the parameters of the run before.
@@ -51,7 +59,7 @@ def test_the_watermark_moves_only_after_everything_has_worked(run_fleet, contain
         "success",
         "skipped",
     )
-    assert [params.get("watermark") for _, params in containers.runs] == [{}, {}, None]
+    assert [params.get("watermark") for name, params in fleet_runs(containers)] == [{}, {}, None]
     assert jobs(containers) == ["fleet-extract", "fleet-scd2", "dq-audit"]
     assert watermarks() == {"ry10_wagon_fleet": FIRST}
 
@@ -59,8 +67,8 @@ def test_the_watermark_moves_only_after_everything_has_worked(run_fleet, contain
     containers.failing = "dq-audit"
     state, tasks = run_fleet()
     assert (state, tasks["commit_watermark"]) == ("failed", "upstream_failed")
-    assert containers.runs[0][1] == {"watermark": FIRST}
-    assert containers.runs[1][1] == {"watermark": FIRST}
+    assert fleet_runs(containers)[0][1] == {"watermark": FIRST}
+    assert fleet_runs(containers)[1][1] == {"watermark": FIRST}
     assert watermarks() == {"ry10_wagon_fleet": FIRST}
 
     containers.failing = None
@@ -69,7 +77,7 @@ def test_the_watermark_moves_only_after_everything_has_worked(run_fleet, contain
 
 
 def test_deletions_are_looked_for_even_when_nothing_has_changed(run_fleet, containers, watermarks):
-    containers.idle = {"fleet-extract"}
+    containers.idle.add("fleet-extract")
     state, tasks = run_fleet(reconcile=True)
     assert (state, tasks["scd2_merge"], tasks["commit_watermark"]) == (
         "success",
@@ -94,6 +102,18 @@ def test_deletions_are_looked_for_even_when_nothing_has_changed(run_fleet, conta
 )
 def test_reconciliation_is_weekly_or_on_demand(moment, asked_for, due):
     assert fleet.reconciliation_is_due(moment, asked_for) is due
+
+
+def test_consignments_have_their_own_watermark(run_fleet, containers, watermarks):
+    containers.reports["consignments-silver"] = {"watermark": "2026-03-27T10:00:00Z"}
+    containers.idle = {"fleet-extract"}
+    state, tasks = run_fleet()
+    assert (state, tasks["commit_consignment_watermark"]) == ("success", "success")
+    assert watermarks() == {"ry10_consignments": {"updated_at": "2026-03-27T10:00:00Z"}}
+    containers.idle.add("consignments-silver")
+    assert run_fleet()[1]["commit_consignment_watermark"] == "skipped"
+    asked = [params for name, params in containers.runs if name == "consignments-silver"]
+    assert asked == [{"watermark": ""}, {"watermark": "2026-03-27T10:00:00Z"}]
 
 
 # --- ry11 ------------------------------------------------------------------------------------

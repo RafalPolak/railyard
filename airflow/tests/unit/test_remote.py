@@ -1,5 +1,6 @@
 """The adapters against fakes that behave like vsftpd and OpenSSH do."""
 
+import io
 import stat
 from ftplib import error_perm
 from pathlib import Path
@@ -51,6 +52,9 @@ class FakeFtp:
     def delete(self, path):
         del self.files[path]
 
+    def storbinary(self, command, file, blocksize):
+        self.files[command.removeprefix("STOR ")] = file.read()
+
 
 class FakeSftp:
     def __init__(self, files):
@@ -84,6 +88,9 @@ class FakeSftp:
 
     def remove(self, path):
         self.ftp.delete(path)
+
+    def putfo(self, file, path):
+        self.ftp.files[path] = file.read()
 
 
 FILES = {"outbox/a.xml": b"one", "outbox/b.xml": b"three"}
@@ -133,3 +140,18 @@ def test_sftp_connection_is_managed_by_the_hook():
         with remote.connect(SOURCES["sftp_infra_manager"]) as server:
             assert len(server.list("outbox")) == 2
         managed.return_value.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize("kind", [remote.FtpServer, remote.SftpServer])
+def test_a_file_has_its_name_only_when_it_is_complete(kind):
+    raw = FakeFtp({}) if kind is remote.FtpServer else FakeSftp({})
+    files = raw.files if kind is remote.FtpServer else raw.ftp.files
+    kind(raw).write("inbox/a.zip", io.BytesIO(b"content"))
+    assert files == {"inbox/a.zip": b"content"}
+
+
+def test_a_directory_that_does_not_exist_is_empty():
+    ftp, sftp = FakeFtp({}), FakeSftp({})
+    ftp.nlst = mock.Mock(side_effect=error_perm("550 No such directory."))
+    sftp.listdir_attr = mock.Mock(side_effect=FileNotFoundError)
+    assert remote.FtpServer(ftp).list("nowhere") == remote.SftpServer(sftp).list("nowhere") == []

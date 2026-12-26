@@ -35,6 +35,7 @@ x-airflow: &airflow
     AIRFLOW_CONN_FTP_PARTNER_B: ftp://partner_b:${FTP_PARTNER_B_PASSWORD:?}@ftp:21
     AIRFLOW_CONN_FTP_REGISTRY: ftp://registry:${FTP_REGISTRY_PASSWORD:?}@ftp:21
     AIRFLOW_CONN_SFTP_INFRA_MANAGER: sftp://infra_manager:${SFTP_INFRA_MANAGER_PASSWORD:?}@sftp:22
+    AIRFLOW_CONN_SFTP_PARTNER_C: sftp://partner_c:${SFTP_PARTNER_C_PASSWORD:?run "just init" again}@sftp:22
     AIRFLOW_CONN_WAREHOUSE: postgresql://warehouse:${WAREHOUSE_PASSWORD:?}@warehouse-postgres:5432/warehouse?connect_timeout=5
     AIRFLOW_CONN_LEGACY_TMS: postgresql://tms:${LEGACY_TMS_PASSWORD:?}@legacy-tms-postgres:5432/tms?connect_timeout=5
     AIRFLOW_CONN_LAKE_CATALOG: postgresql://iceberg:${ICEBERG_CATALOG_PASSWORD:?}@warehouse-postgres:5432/iceberg_catalog
@@ -44,6 +45,8 @@ x-airflow: &airflow
       {"conn_type": "aws", "login": "${S3_ACCESS_KEY:?}", "password": "${S3_SECRET_KEY:?}",
        "extra": {"endpoint_url": "http://seaweedfs:8333", "region_name": "us-east-1",
                  "config_kwargs": {"connect_timeout": 5, "retries": {"max_attempts": 3}}}}
+    # For the container that cleans Airflow's own database (ry17). Tasks themselves may not touch it.
+    AIRFLOW_CONN_AIRFLOW_DB: postgresql://airflow:${AIRFLOW_DB_PASSWORD:?}@airflow-postgres:5432/airflow
     AIRFLOW_CONN_AIRFLOW_API: http://sentinel:${AIRFLOW_SENTINEL_PASSWORD:?run "just init" again}@airflow-apiserver:8080
     AIRFLOW_CONN_KAFKA_DEFAULT: >-
       {"conn_type": "kafka", "extra": {"bootstrap.servers": "kafka:9092"}}
@@ -55,6 +58,7 @@ x-airflow: &airflow
     RAILYARD_LINEAGE_URL: ${RAILYARD_LINEAGE_URL:-}
     # Job containers are started by Airflow, not by Compose, so they need the network by its name.
     RAILYARD_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-railyard}_jobs
+    RAILYARD_PLATFORM_NETWORK: ${COMPOSE_PROJECT_NAME:-railyard}_platform
     RAILYARD_ALERT_EMAIL: ${ALERT_EMAIL:-yardmaster@railyard.test}
   volumes: &airflow-volumes
     # Shared so the API server can show the logs of tasks that ran in the scheduler.
@@ -263,12 +267,15 @@ services:
     image: atmoz/sftp@sha256:cf3fbb95fb4577657af5962164a3dc020df68d56ad416014f5b9fafdec62dbb3
     restart: unless-stopped
     entrypoint: ["sh", "/railyard/entrypoint.sh"]
-    command: ["infra_manager:${SFTP_INFRA_MANAGER_PASSWORD:?}:1001:100:outbox"]
+    command:
+      - infra_manager:${SFTP_INFRA_MANAGER_PASSWORD:?}:1001:100:outbox
+      - partner_c:${SFTP_PARTNER_C_PASSWORD:?}:1002:100:inbox
     volumes:
       - ./infra/sftp/entrypoint.sh:/railyard/entrypoint.sh:ro
       - sftp-host-keys:/host-keys
       - sftp-known-hosts:/known-hosts
       - sftp-data:/home/infra_manager/outbox
+      - sftp-partner-c-data:/home/partner_c/inbox
     networks: [sources]
     healthcheck:
       test: ["CMD-SHELL", "nc -w 2 127.0.0.1 22 </dev/null | grep -q '^SSH-'"]
@@ -522,6 +529,7 @@ services:
       FTP_PARTNER_B_PASSWORD: ${FTP_PARTNER_B_PASSWORD:?}
       FTP_REGISTRY_PASSWORD: ${FTP_REGISTRY_PASSWORD:?}
       SFTP_INFRA_MANAGER_PASSWORD: ${SFTP_INFRA_MANAGER_PASSWORD:?}
+      SFTP_PARTNER_C_PASSWORD: ${SFTP_PARTNER_C_PASSWORD:?}
     volumes:
       - ./e2e:/e2e:ro
       - ./data/golden:/golden:ro
@@ -562,6 +570,7 @@ volumes:
   seaweedfs-data:
   ftp-data:
   sftp-data:
+  sftp-partner-c-data:
   sftp-host-keys:
   sftp-known-hosts:
   legacy-tms-db:

@@ -17,25 +17,29 @@ trait DelayGoldSuite extends JobSuite {
     Seq("timetables", "delay_reports", "wagon_events").foreach(domain =>
       ingest(feeds, domain, feeds.of(domain))
     )
-    val rows = feeds.messages.zipWithIndex.map { case (message, offset) =>
+    val rows = feeds.messages.zipWithIndex.flatMap { case (message, offset) =>
       val version = message.schemaVersion.toString
       TrainRunningMessage.parse(version, message.value) match {
         case Right(p) =>
-          TrainRunningRow(
-            "t",
-            0,
-            offset.toLong,
-            asOf,
-            version,
-            p.messageId,
-            p.train.toString,
-            p.train.originDepartureDate,
-            p.location.toString,
-            p.eventType,
-            p.actual,
-            p.reportedAt
+          Some(
+            TrainRunningRow(
+              "t",
+              0,
+              offset.toLong,
+              asOf,
+              version,
+              p.messageId,
+              p.train.toString,
+              p.train.originDepartureDate,
+              p.location.toString,
+              p.eventType,
+              p.actual,
+              p.reportedAt
+            )
           )
-        case Left(problem) => fail(problem + new String(message.value, StandardCharsets.UTF_8))
+        case Left(problem) if feeds eq SimulatedFeeds.Clean =>
+          fail(problem + new String(message.value, StandardCharsets.UTF_8))
+        case Left(_) => None // spoiled on purpose
       }
     }
     Tables.TrainRunning.insertNew(rows.toDF(), Tables.MessageKey)

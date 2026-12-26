@@ -27,7 +27,11 @@ tasks.withType<ScalaCompile>().configureEach {
         listOf("-deprecation", "-feature", "-unchecked", "-Xlint", "-Werror")
 }
 
-tasks.test { useJUnitPlatform { includeEngines("scalatest") } }
+tasks.test {
+    useJUnitPlatform { includeEngines("scalatest") }
+    // Results from the build cache would come without the measurements of scoverage, see below
+    outputs.cacheIf("coverage is measured while the tests run") { false }
+}
 
 configure<ScoverageExtension> {
     scoverageScalaVersion = version("scala")
@@ -40,6 +44,13 @@ configure<ScoverageExtension> {
             },
         )
     }
+}
+
+// Gradle does not know that these tasks read what the tests have measured. If only the tests change, it would take the old
+// report, and the gate would judge coverage that is not there any more.
+tasks.matching { it.name in setOf("reportTestScoverage", "reportScoverage", "checkScoverage") }.configureEach {
+    outputs.upToDateWhen { false }
+    outputs.cacheIf("measurements are not an input") { false }
 }
 
 tasks.check { dependsOn(tasks.named("reportScoverage"), tasks.named("checkScoverage")) }

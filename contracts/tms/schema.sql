@@ -30,3 +30,13 @@ CREATE TABLE IF NOT EXISTS tms.maintenance_status (
     updated_at  timestamp with time zone NOT NULL,
     PRIMARY KEY (wagon_no, since)
 );
+
+-- The consignment note: where a loaded wagon has to go. Written when the customer hands the wagon over, never changed.
+CREATE TABLE IF NOT EXISTS tms.consignment (
+    consignment_no    varchar(12) PRIMARY KEY,
+    wagon_no          varchar(12) NOT NULL,
+    origin_code       varchar(7)  NOT NULL, -- TAF location codes
+    destination_code  varchar(7)  NOT NULL,
+    released_at       timestamp with time zone NOT NULL,
+    updated_at        timestamp with time zone NOT NULL
+);

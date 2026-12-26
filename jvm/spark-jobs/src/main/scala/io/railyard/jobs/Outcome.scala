@@ -3,6 +3,7 @@ package io.railyard.jobs
 import java.time.Instant
 
 import org.apache.spark.sql.{DataFrame, Dataset, Encoder}
+import org.apache.spark.sql.functions.{col, lit}
 
 /** Either a row or the reason why there is none. (Spark has no encoder for Either.) */
 final case class Outcome[T](row: Option[T], reject: Option[RejectRow])
@@ -40,6 +41,26 @@ object Outcome {
       ()
     }
   }
+}
+
+object Rejects {
+
+  /** Replaces what a silver job has refused among some records, when it judges them again (ry16).
+    *
+    * @param judged
+    *   all of these records, also the good ones
+    */
+  def replace(
+      rejects: Dataset[RejectRow],
+      judged: DataFrame,
+      stage: String,
+      tables: Tables.BronzeTables
+  ): Unit =
+    tables.rejects.synchronize(
+      rejects.toDF(),
+      Tables.RejectKey,
+      judged.select(Tables.RecordKey.map(col): _*).withColumn("stage", lit(stage))
+    )
 }
 
 /** The way back to the exact place in the exact file. */

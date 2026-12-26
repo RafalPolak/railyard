@@ -141,14 +141,14 @@ def read_ftp(user: str, password_setting: str, paths: list[str]) -> dict[str, by
     return found
 
 
-def read_sftp(paths: list[str]) -> dict[str, bytes]:
+def read_sftp(
+    paths: list[str], user: str = "infra_manager", setting: str = "SFTP_INFRA_MANAGER_PASSWORD"
+) -> dict[str, bytes]:
     import paramiko
 
     with paramiko.SSHClient() as ssh:
         ssh.load_host_keys("/known-hosts/known_hosts")
-        ssh.connect(
-            "sftp", username="infra_manager", password=os.environ["SFTP_INFRA_MANAGER_PASSWORD"]
-        )
+        ssh.connect("sftp", username=user, password=os.environ[setting])
         sftp = ssh.open_sftp()
         return {path: sftp.open(path).read() for path in paths}
 

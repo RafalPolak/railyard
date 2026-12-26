@@ -22,7 +22,8 @@ Arguments in, one JSON line out (the last line on stdout), and an exit code that
 - The result is the last line that starts with `{"status"`. Logs share the stream, and Spark sometimes has a last word.
 - *(Phase 4)* `inputs` and `outputs` in the result name the tables that the job has read and written, as `system:table`
   (`lake:silver.wagon_event`, `warehouse:mart.delay_cause`). They are the source of the lineage (ADR-0015).
-- Every started container is one row in `ops.job_runs`, whatever its exit code.
+- Every started container is one row in `ops.job_runs`, whatever its exit code. Mapped tasks add their index to the task,
+  `dag/run/task[3]/1`, or only the first of them would be on record *(Phase 5)*.
 
 ## Consequences
 - `DockerOperator` covers 0 and 10 (`skip_on_exit_code`). For 20 and 30 it raises a retryable

@@ -10,6 +10,7 @@ freshness:
   - { asset: silver.schedule, max_age: P8D }
   - { asset: gold.yard_dwell, max_age: PT26H }
   - { asset: gold.delay_attribution, max_age: PT26H }
+  - { asset: gold.wagon_eta, max_age: PT2H }
 
 # Is yesterday like the same weekday in the weeks before?
 volumes:

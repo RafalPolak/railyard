@@ -16,7 +16,7 @@ object DqAudit extends SparkJob {
   override val name = "dq-audit"
 
   /** The column that says to which day a row belongs. */
-  private val DateColumn = Map(
+  private[jobs] val DateColumn: Map[String, String] = Map(
     Tables.ScheduleEffective.name -> "service_date",
     Tables.WagonEvent.name -> "event_ts",
     Tables.DelayReport.name -> "service_date",

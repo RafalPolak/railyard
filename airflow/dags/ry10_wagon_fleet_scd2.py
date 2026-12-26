@@ -13,7 +13,9 @@ from railyard_airflow.operators.job import RailyardJobOperator
 from railyard_airflow.task_groups.ingest import SPARK
 
 PIPELINE = "ry10_wagon_fleet"
+CONSIGNMENTS = "ry10_consignments"
 DIM_WAGON = assets.SILVER["dim_wagon"]
+CONSIGNMENT = assets.SILVER["consignment"]
 
 
 @dag(
@@ -83,6 +85,24 @@ def ry10_wagon_fleet_scd2():
     )
     commit = commit_watermark(extract.output["watermark"])
     extract >> merge >> dq >> commit >> is_reconciliation_day() >> reconcile
+
+    # The same database, but it has nothing to do with the rest: trouble there does not stop this.
+    @task(multiple_outputs=False)
+    def read_consignment_watermark() -> str:
+        return Registry().watermark(CONSIGNMENTS).get("updated_at", "")
+
+    @task(outlets=[CONSIGNMENT])
+    def commit_consignment_watermark(updated_at: str, run_id=None) -> None:
+        Registry().save_watermark(CONSIGNMENTS, {"updated_at": updated_at}, run_id)
+
+    notes = RailyardJobOperator(
+        task_id="load_consignments",
+        job="consignments-silver",
+        source="legacy_tms",
+        params_for_job={"watermark": read_consignment_watermark()},
+        **SPARK,
+    )
+    commit_consignment_watermark(notes.output["watermark"])
 
 
 ry10_wagon_fleet_scd2()

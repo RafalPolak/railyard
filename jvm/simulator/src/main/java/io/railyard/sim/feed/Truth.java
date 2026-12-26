@@ -25,6 +25,7 @@ final class Truth {
         Map<String, Csv> files = new TreeMap<>();
         files.put("wagon_events.csv", wagonEvents(world));
         files.put("yard_visits.csv", yardVisits(world));
+        files.put("consignments.csv", consignments(world));
         files.put("trains.csv", trains(world.history()));
         files.put("train_running.csv", trainRunning(world.history()));
         files.put("delay_incidents.csv", delays(world.history()));
@@ -48,6 +49,42 @@ final class Truth {
                     event.at(),
                     event.onTrain().map(TrainUid::toString).orElse(""),
                     event instanceof WagonEvent.Classified classified ? classified.track() : "");
+        }
+        return csv;
+    }
+
+    /** From the customer to the destination. A wagon that is still on its way at the end has not arrived. */
+    private static Csv consignments(World world) {
+        Map<String, Instant> arrivals = new TreeMap<>();
+        Map<String, List<History.Consignment>> journeys = new TreeMap<>();
+        for (History.Consignment consignment : world.history().consignments()) {
+            journeys.computeIfAbsent(consignment.wagon().digits(), wagon -> new ArrayList<>())
+                    .add(consignment);
+        }
+        for (WagonEvent event : world.history().wagonEvents()) {
+            if (event.type() != WagonEvent.Type.ARRIVED) {
+                continue;
+            }
+            int here = world.network().location(event.location()).id();
+            // Wagons travel one journey after the other, so it is the last one that had begun by then.
+            journeys.get(event.wagon().digits()).stream()
+                    .filter(journey -> journey.releasedAt().isBefore(event.at()))
+                    .reduce((earlier, later) -> later)
+                    .filter(journey -> journey.destination().id() == here)
+                    .ifPresent(journey ->
+                            arrivals.putIfAbsent(journey.wagon().digits() + journey.releasedAt(), event.at()));
+        }
+        Csv csv = new Csv(
+                ",", "\n", "wagon_no", "origin_location_id", "destination_location_id", "released_at", "arrived_at");
+        for (History.Consignment consignment : world.history().consignments()) {
+            String wagon = consignment.wagon().digits();
+            Instant arrived = arrivals.get(wagon + consignment.releasedAt());
+            csv.row(
+                    wagon,
+                    consignment.origin().id(),
+                    consignment.destination().id(),
+                    consignment.releasedAt(),
+                    arrived == null ? "" : arrived);
         }
         return csv;
     }

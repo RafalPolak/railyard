@@ -70,6 +70,8 @@ object DataQuality {
   /** Reads the rules of a dataset from `dq/<dataset>.yaml` on the class path. Thresholds are configuration,
     * not code.
     */
+  def hasRules(dataset: String): Boolean = getClass.getResource(s"/dq/$dataset.yaml") != null
+
   def rules(dataset: String): Seq[Rule] = {
     val resource = s"/dq/$dataset.yaml"
     val stream = Option(getClass.getResourceAsStream(resource))

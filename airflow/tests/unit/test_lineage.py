@@ -41,6 +41,12 @@ def test_events_of_one_attempt_belong_together():
     assert len(parents) == 1
 
 
+def test_mapped_tasks_are_runs_of_one_job():
+    first, second = (lineage.event("START", f"ry17/r/maintain_table[{n}]/1", {}) for n in range(2))
+    assert first["job"] == second["job"] == {"namespace": "railyard", "name": "ry17.maintain_table"}
+    assert first["run"]["runId"] != second["run"]["runId"]
+
+
 def test_without_marquez_nothing_is_sent(marquez, monkeypatch):
     monkeypatch.setenv("RAILYARD_LINEAGE_URL", "")
     lineage.report("START", RUN)

@@ -750,6 +750,10 @@
         "valueMode": "text",
         "namePlacement": "left",
         "sizing": "auto",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 15
+        },
         "reduceOptions": {
           "calcs": [],
           "values": true,
@@ -947,6 +951,216 @@
               {
                 "id": "decimals",
                 "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 12,
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 8,
+        "h": 10
+      },
+      "type": "bargauge",
+      "title": "Wagons at risk, newest forecast",
+      "description": "From ry14_wagon_eta_planner, whatever period is chosen above.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "warehouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "warehouse"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT CASE risk_reason WHEN 'MISSED_CONNECTION' THEN 'misses a connection' WHEN 'TIGHT_CONNECTION' THEN 'may miss a connection' WHEN 'NO_ROOM' THEN 'no room on its train' WHEN 'BAD_ORDER' THEN 'waits for repair' ELSE 'no train leads there' END AS name, count(*) AS value FROM mart.wagon_eta WHERE at_risk GROUP BY risk_reason ORDER BY 2 DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#338ced",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "left",
+        "sizing": "auto",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 15
+        },
+        "reduceOptions": {
+          "calcs": [],
+          "values": true,
+          "fields": "/^value$/"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "gridPos": {
+        "x": 8,
+        "y": 31,
+        "w": 16,
+        "h": 10
+      },
+      "type": "table",
+      "title": "Which wagons, and how late",
+      "description": "",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "warehouse"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "warehouse"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "SELECT e.wagon_no AS \"wagon\", l.name AS \"is at\", d.name AS \"goes to\", CASE risk_reason WHEN 'MISSED_CONNECTION' THEN 'misses a connection' WHEN 'TIGHT_CONNECTION' THEN 'may miss a connection' WHEN 'NO_ROOM' THEN 'no room on its train' WHEN 'BAD_ORDER' THEN 'waits for repair' ELSE 'no train leads there' END AS \"what\", e.next_train_uid AS \"next train\", e.eta_ts AS \"expected\", round((extract(epoch FROM e.eta_ts - e.planned_eta_ts) / 3600)::numeric, 1) AS \"later by\" FROM mart.wagon_eta e LEFT JOIN ref.locations l ON l.location_id = e.location_id LEFT JOIN ref.locations d ON d.location_id = e.destination_id WHERE e.at_risk ORDER BY 7 DESC NULLS FIRST LIMIT 200"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {},
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#338ced",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "wagon"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 115
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "is at"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 135
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "goes to"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 135
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "what"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 145
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "next train"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "expected"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "later by"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: h"
+              },
+              {
+                "id": "custom.width",
+                "value": 75
               }
             ]
           }

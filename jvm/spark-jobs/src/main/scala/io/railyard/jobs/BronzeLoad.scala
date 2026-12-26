@@ -20,16 +20,20 @@ object BronzeLoad extends SparkJob {
 
   override def run(context: JobContext): JobResult = {
     val files = context.landing.workList(context.args.required("work"))
+    val (rows, rejects) = load(context, files, context.args.required("domain"))
+    JobResult(rowsIn = rows + rejects, rowsOut = rows, rowsRejected = rejects)
+  }
+
+  /** @return the number of rows and of rejects */
+  private[jobs] def load(context: JobContext, files: Seq[LandedFile], domain: String): (Long, Long) = {
     val load = new Load(context.spark, context.landing, files, context.args.asOf)
-    val domain = context.args.required("domain")
     Lineage.reads("landing", domain)
-    val (rows, rejects) = domain match {
+    domain match {
       case "timetables"    => load.into(Tables.Timetables)(timetable)
       case "wagon_events"  => load.into(Tables.WagonEvents)(wagonMovement)
       case "delay_reports" => load.into(Tables.DelayReports)(delayReport)
       case other           => throw new IllegalArgumentException(s"unknown domain $other")
     }
-    JobResult(rowsIn = rows + rejects, rowsOut = rows, rowsRejected = rejects)
   }
 
   private final class Load(spark: SparkSession, landing: Landing, files: Seq[LandedFile], asOf: Instant) {

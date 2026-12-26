@@ -21,9 +21,19 @@ object Main {
       YardGold,
       OtpGold,
       DelayCauseGold,
+      ConsignmentsSilver,
+      WagonEta,
       DqAudit,
       Publish,
-      MartExport
+      MartExport,
+      ReprocessPrepare,
+      ReprocessReplay,
+      ReprocessDay,
+      ReprocessCompare,
+      ReprocessFinish,
+      ReprocessUndo,
+      MaintainTable,
+      OutboundExtract
     )
 
   def main(args: Array[String]): Unit =

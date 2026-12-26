@@ -44,6 +44,9 @@ class PartnerServer:
     def delete(self, path):
         del self.files[path]
 
+    def write(self, path, file):
+        self.upload(path, file.read().decode("latin-1"))
+
 
 @pytest.fixture
 def server(monkeypatch):

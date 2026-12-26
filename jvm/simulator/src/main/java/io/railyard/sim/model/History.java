@@ -17,7 +17,11 @@ public record History(
         List<TrainRun> runs,
         List<Passing> passings,
         List<Incident> incidents,
-        List<WagonEvent> wagonEvents) {
+        List<WagonEvent> wagonEvents,
+        List<Consignment> consignments) {
+
+    /** A customer hands over a wagon and says where it has to go. */
+    public record Consignment(WagonNumber wagon, Location origin, Location destination, Instant releasedAt) {}
 
     public record Wagon(WagonNumber number, WagonType type, String keeper) {}
 

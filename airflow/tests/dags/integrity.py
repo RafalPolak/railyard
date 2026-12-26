@@ -66,7 +66,8 @@ def consumed_assets(condition) -> set[str]:
         return set()
     if hasattr(condition, "objects"):
         return set().union(*map(consumed_assets, condition.objects))
-    return {condition.name}
+    # A timetable of our own has no assets, and Airflow says so with an object without a name
+    return {condition.name} if hasattr(condition, "name") else set()
 
 
 def asset_violations(dags, registered) -> list[str]:

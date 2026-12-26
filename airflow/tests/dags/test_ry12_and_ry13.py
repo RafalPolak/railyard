@@ -11,6 +11,7 @@ from railyard_airflow import gold
 
 DWELL = "ry12_yard_dwell_mart"
 DELAYS = "ry13_delay_attribution_otp"
+NOW = datetime(2026, 3, 30, 2, 0, tzinfo=UTC)
 NIGHT = pendulum.datetime(2026, 3, 30, 2, 0, tz="UTC")
 
 
@@ -36,9 +37,16 @@ def event(*dates):
     ],
 )
 def test_which_days_a_run_is_about(events, asked_for, expected):
-    assert (
-        gold.affected_dates(events, asked_for, datetime(2026, 3, 30, 2, 0, tzinfo=UTC)) == expected
-    )
+    assert gold.affected_dates(events, asked_for, NOW, ["wagon_events"]) == expected
+
+
+def test_the_past_of_other_domains_does_not_matter():
+    def changed(domain):
+        event = SimpleNamespace(extra={"domain": domain, "affected_dates": ["2026-03-27"]})
+        return gold.affected_dates({"a": [event]}, [], NOW, ["wagon_events"])
+
+    assert changed("wagon_events") == ["2026-03-27"]
+    assert changed("timetables") == []
 
 
 def test_a_draft_is_audited_before_it_is_published(run_dag, containers):

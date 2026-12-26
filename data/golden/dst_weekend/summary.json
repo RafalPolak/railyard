@@ -10,7 +10,7 @@
     "kafka" : 650,
     "registry" : 6,
     "sftp" : 15,
-    "tms" : 4608
+    "tms" : 6759
   },
   "truth" : {
     "trains" : 180,

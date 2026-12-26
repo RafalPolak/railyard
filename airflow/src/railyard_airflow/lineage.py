@@ -7,6 +7,7 @@ is about the work, it is not the work.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -40,6 +41,8 @@ def event(state: str, job_run_id: str, result: Mapping[str, Any]) -> dict[str, A
     """The same attempt of the same task always gets the same run id."""
     dag_id, rest = job_run_id.split("/", 1)
     run_id, task_id, _ = rest.rsplit("/", 2)
+    # The runs of a mapped task are runs of one job
+    task_id = re.sub(r"\[\d+\]$", "", task_id)
     parent = {
         "_producer": PRODUCER,
         "_schemaURL": f"{SPEC}/facets/1-1-0/ParentRunFacet.json#/$defs/ParentRunFacet",

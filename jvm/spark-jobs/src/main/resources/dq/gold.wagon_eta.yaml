@@ -1,0 +1,5 @@
+- { name: one_forecast_per_wagon, type: unique, columns: [as_of, wagon_no], severity: BLOCKING }
+- { name: nobody_arrives_in_the_past, type: holds, severity: BLOCKING, condition: "eta_ts IS NULL OR eta_ts >= as_of - INTERVAL 6 HOURS" }
+- { name: first_the_train_then_the_arrival, type: holds, severity: BLOCKING, condition: "next_departure_ts IS NULL OR next_departure_ts < eta_ts" }
+- { name: risk_has_a_reason, type: holds, severity: BLOCKING, condition: "at_risk = (risk_reason IS NOT NULL)" }
+- { name: most_wagons_have_a_route, type: holds, severity: WARN, tolerance: 0.05, condition: "eta_ts IS NOT NULL" }

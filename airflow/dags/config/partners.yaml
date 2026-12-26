@@ -1,0 +1,24 @@
+# Who receives reports from ry18_partner_outbound, and when. `name` is the connection id.
+calendar:
+  timezone: Europe/Warsaw
+  at: "06:00"
+  # Holidays of the freight network. Weekends need not be listed.
+  holidays:
+    - 2026-01-01
+    - 2026-01-06
+    - 2026-04-06
+    - 2026-05-01
+    - 2026-06-04
+    - 2026-11-11
+    - 2026-12-25
+    - 2027-01-01
+    - 2027-01-06
+    - 2027-03-29
+    - 2027-05-03
+    - 2027-05-27
+    - 2027-11-01
+    - 2027-11-11
+partners:
+  - { name: ftp_partner_a, company: RA, protocol: ftp, remote_dir: inbox, contact: dispatch@aurora.test }
+  - { name: ftp_partner_b, company: RB, protocol: ftp, remote_dir: inbox, contact: biuro@bursztyn.test }
+  - { name: sftp_partner_c, company: RC, protocol: sftp, remote_dir: inbox, contact: office@compass.test }

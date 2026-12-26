@@ -37,6 +37,12 @@ Ports listen on 127.0.0.1 only. Change them in `.env`.
 | A `dq` task is red | `SELECT * FROM ops.dq_results WHERE NOT passed ORDER BY checked_at DESC`. The data is in silver, but consumers were not told |
 | An `audit` task is red | Nothing wrong was published, dashboards show the last good figures. The task names the check. The draft is still there: `SELECT * FROM lake.gold.<table>.refs` shows its name, `lake.gold.<table>.branch_<name>` its rows |
 | `publish` fails: *not an ancestor* | Something else has changed the table since the draft was made. Clear the run from its first job |
+| `ry14` always skips itself | No loaded wagon is on its way at this moment. Simulated days are in the past: use *Moment of the forecast*, or `just live` |
+| `load_consignments` fails: *relation "tms.consignment" does not exist* | Your legacy database is older than Phase 5. Play any scenario once (`ry03`), which creates what is missing |
+| `ry16`: *has changed in the meantime* | Another DAG has written to the table while the past was worked out. Run it again |
+| `ry16` undo: *has been written since*, or *has expired* | The old state would undo the work of others, or is older than seven days. Reprocess the days again instead |
+| `ry18` skips itself | There were no figures for a week, so there is nothing to report. For simulated days, use *Report of this working day* |
+| A partner says a report is missing | `SELECT * FROM ops.delivery_ledger WHERE partner = '...'` says what was sent and where. To send it again, delete its row and run `ry18` for that day |
 | Dashboards show nothing | *Yard* and *Network* open on the days of the default scenario. Choose your days at the top right |
 | Dashboards show wrong or old figures, gold is right | They are copies. Trigger `ry12` or `ry13` with *Days to compute again* |
 | An alarm of `ry15` every twelve hours | It is still true. Repair the cause, or correct the expectation in `airflow/dags/config/slos.yaml`. After a simulated scenario nothing new arrives, so the data gets old: pause `ry15` if that bothers you |

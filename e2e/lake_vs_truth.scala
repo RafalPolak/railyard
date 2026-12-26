@@ -87,6 +87,16 @@ object Check {
     Seq(check("every wagon is what it is, and nobody else is there", (real diff found) ++ (found diff real)))
   }
 
+  def consignments(): Seq[Boolean] = {
+    val real = truth("consignments").map { row =>
+      (row("wagon_no"), row("origin_location_id").toInt, row("destination_location_id").toInt, Instant.parse(row("released_at")))
+    }.toSet
+    val found = spark.table("lake.silver.consignment")
+      .select("wagon_no", "origin_id", "destination_id", "released_at").as[(String, Int, Int, Instant)].collect().toSet
+    println(s"consignments: ${found.size} in silver, ${real.size} in truth")
+    Seq(check("every wagon goes where its papers say", (real diff found) ++ (found diff real)))
+  }
+
   // --- Gold ---
 
   private val days = Seq("2026-03-27", "2026-03-28", "2026-03-29")
@@ -161,9 +171,26 @@ object Check {
       check("waiting trains waited for the right train", if ((culprits & realCulprits).size >= realCulprits.size * 0.8) Nil else realCulprits diff culprits)
     )
   }
+
+  /** What we said on Saturday morning, and what happened. */
+  def forecasts(): Seq[Boolean] = {
+    val at = Instant.parse("2026-03-28T10:00:00Z")
+    val said = spark.table("lake.gold.wagon_eta").where($"as_of" === java.sql.Timestamp.from(at) && $"eta_ts".isNotNull)
+      .select("wagon_no", "eta_ts").as[(String, Instant)].collect().toMap
+    val errors = truth("consignments")
+      .filter(row => Instant.parse(row("released_at")).isBefore(at) && row("arrived_at").nonEmpty && Instant.parse(row("arrived_at")).isAfter(at))
+      .flatMap(row => said.get(row("wagon_no")).map(eta => Duration.between(Instant.parse(row("arrived_at")), eta).abs.toMinutes)).sorted
+    val right = errors.count(_ <= 60).toDouble / errors.size
+    println(f"forecasts: ${errors.size} wagons have arrived since, median ${errors(errors.size / 2)} min off, ${right * 100}%.0f percent within an hour")
+    Seq(
+      check("enough wagons to judge", if (errors.size > 300) Nil else Seq(errors.size)),
+      check("half of the forecasts are off by a quarter of an hour at most", Seq(errors(errors.size / 2)).filter(_ > 15)),
+      check("three of four are right within an hour", Seq(right).filter(_ < 0.75))
+    )
+  }
 }
 
 val passed = (Check.wagons() ++ Check.trains() ++ Check.delays() ++ Check.running() ++ Check.fleet() ++
-  Check.yards() ++ Check.punctuality() ++ Check.causes()).forall(identity)
+  Check.yards() ++ Check.punctuality() ++ Check.causes() ++ Check.consignments() ++ Check.forecasts()).forall(identity)
 println(if (passed) "\nLAKE CHECK PASSED" else "\nLAKE CHECK FAILED")
 System.exit(if (passed) 0 else 1)

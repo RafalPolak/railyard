@@ -731,6 +731,10 @@
         "valueMode": "text",
         "namePlacement": "left",
         "sizing": "auto",
+        "text": {
+          "titleSize": 13,
+          "valueSize": 15
+        },
         "reduceOptions": {
           "calcs": [],
           "values": true,

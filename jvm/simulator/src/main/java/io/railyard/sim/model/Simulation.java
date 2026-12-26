@@ -4,6 +4,7 @@ import io.railyard.domain.LocationCode;
 import io.railyard.domain.TrainUid;
 import io.railyard.domain.WagonEvent;
 import io.railyard.domain.WagonNumber;
+import io.railyard.sim.model.History.Consignment;
 import io.railyard.sim.model.History.Incident;
 import io.railyard.sim.model.History.Passing;
 import io.railyard.sim.model.History.PassingKind;
@@ -86,6 +87,7 @@ final class Simulation {
     private final List<Passing> passings = new ArrayList<>();
     private final List<Incident> incidents = new ArrayList<>();
     private final List<WagonEvent> wagonEvents = new ArrayList<>();
+    private final List<Consignment> consignments = new ArrayList<>();
 
     private Simulation(Network network, Scenario scenario, Instant start, Instant end, long seed) {
         this.network = network;
@@ -148,7 +150,8 @@ final class Simulation {
                 List.copyOf(runs),
                 List.copyOf(passings),
                 List.copyOf(incidents),
-                List.copyOf(wagonEvents));
+                List.copyOf(wagonEvents),
+                List.copyOf(consignments));
     }
 
     private void at(Instant when, Runnable effect) {
@@ -165,6 +168,7 @@ final class Simulation {
                 .filter(other -> other.id() != terminal.id())
                 .toList());
         trip.lateInbound = null;
+        consignments.add(new Consignment(trip.wagon, terminal, trip.destination, now));
         queue(trip, terminal, now.plus(Duration.ofMinutes(20)));
     }
 

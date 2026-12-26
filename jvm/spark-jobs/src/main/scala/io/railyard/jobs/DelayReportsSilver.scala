@@ -37,6 +37,26 @@ object DelayReportsSilver extends SparkJob {
     JobResult(rowsIn = rows + rejects, rowsOut = rows, rowsRejected = rejects, affectedDates = affected)
   }
 
+  /** One service date from all bronze records (ry16). */
+  private[jobs] def rebuild(context: JobContext, day: LocalDate): JobResult = {
+    val spark = context.spark
+    import spark.implicits._
+    val crosswalk = context.reference.crosswalk(spark)
+    val onDay = $"service_date" === day
+    val reports = Tables.DelayReports.records.read(spark).where(onDay).as[DelayReportRow]
+    Rejects.replace(
+      reports.flatMap(conform(_, crosswalk).reject.toList),
+      reports.toDF(),
+      name,
+      Tables.DelayReports
+    )
+    val facts = versions(reports.flatMap(conform(_, crosswalk).row.toList).toDF()).persist()
+    Tables.DelayReport.replaceWhere(facts, onDay)
+    val result = JobResult(rowsIn = reports.count(), rowsOut = facts.count(), affectedDates = Seq(day))
+    facts.unpersist()
+    result
+  }
+
   private[jobs] def conform(
       report: DelayReportRow,
       crosswalk: Map[(String, String), Place]

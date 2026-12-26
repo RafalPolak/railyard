@@ -28,7 +28,7 @@ DQ_FAILED = json.dumps(
     {"status": "DQ_FAILED", "dq": {"results": [FAILED_CHECK, FAILED_CHECK | {"passed": True}]}}
 )
 CONTEXT = {
-    "ti": SimpleNamespace(dag_id="d", run_id="r", task_id="g.t", try_number=2),
+    "ti": SimpleNamespace(dag_id="d", run_id="r", task_id="g.t", try_number=2, map_index=-1),
     "dag_run": SimpleNamespace(run_after=datetime(2026, 3, 30, 6, 0, tzinfo=UTC)),
 }
 
@@ -92,6 +92,14 @@ def test_the_job_gets_its_orders_and_secrets_separately():
     assert "secret" not in str(task.command) + str(task.environment)
     assert result["rows_out"] == 2
     booked.assert_called_once_with("d/r/g.t/2", "bronze-load", 0, json.loads(OK))
+
+
+def test_every_mapped_task_is_booked_for_itself(monkeypatch):
+    ti = SimpleNamespace(**{**vars(CONTEXT["ti"]), "map_index": 3})
+    monkeypatch.setitem(CONTEXT, "ti", ti)
+    task, _, booked = run([OK])
+    assert booked.call_args.args[0] == "d/r/g.t[3]/2"
+    assert "d/r/g.t[3]/2" in task.command
 
 
 def test_only_a_job_that_reads_a_source_gets_its_secrets():

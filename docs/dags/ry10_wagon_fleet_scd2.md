@@ -4,6 +4,7 @@ What was true about each wagon, and from when to when: `silver.dim_wagon`, from 
 
 ```
 read_watermark → extract_increment → scd2_merge → dq_scd2 → commit_watermark → is_reconciliation_day → reconcile_deletes
+read_consignment_watermark → load_consignments → commit_consignment_watermark
 ```
 
 | Step | Worth knowing |
@@ -12,6 +13,9 @@ read_watermark → extract_increment → scd2_merge → dq_scd2 → commit_water
 | `scd2_merge` | Works out the whole history of the wagons that have changed, from all changes ever recorded. Late, repeated or simultaneous changes make no difference |
 | `commit_watermark` | Only now does the next run start later. If anything before fails, it reads the same again |
 | `reconcile_deletes` | A deleted row leaves no trace, so all wagon numbers are compared: on Sundays at 03:00 UTC, or when you trigger the DAG with *Look for deleted wagons* |
+
+**Consignment notes** say where a loaded wagon has to go. They come from the same database into `silver.consignment`, with a
+watermark of their own. The arrival forecast (`ry14`) needs them.
 
 **Reading the table.** One row per version. `is_current` marks the version without an end. A wagon that has disappeared
 has a current version with `is_deleted`.

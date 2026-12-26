@@ -8,10 +8,9 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from ftplib import FTP, error_perm
 from pathlib import PurePosixPath
-from typing import Any, Protocol
+from typing import IO, Any, Protocol
 
 from railyard_airflow.logic.completeness import RemoteFile
-from railyard_airflow.logic.sources import Source
 
 CHUNK = 64 * 1024
 
@@ -27,6 +26,18 @@ class RemoteServer(Protocol):
 
     def delete(self, path: str) -> None: ...
 
+    def write(self, path: str, file: IO[bytes]) -> None: ...
+
+
+class Endpoint(Protocol):
+    """A server that we know: its name is the id of its connection."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def protocol(self) -> str: ...
+
 
 class FtpServer:
     def __init__(self, ftp: FTP) -> None:
@@ -37,7 +48,11 @@ class FtpServer:
     def list(self, directory: str) -> list[RemoteFile]:
         """NLST, then SIZE and MDTM per file. LIST has no fixed format and vsftpd has no MLSD."""
         found = []
-        for name in self.ftp.nlst(directory):
+        try:
+            names = self.ftp.nlst(directory)
+        except error_perm:  # Some servers say so if there is nothing, or no such directory
+            return []
+        for name in names:
             path = f"{directory}/{PurePosixPath(name).name}"
             try:
                 size = self.ftp.size(path)
@@ -51,15 +66,24 @@ class FtpServer:
     def read(self, path: str, sink: Callable[[bytes], Any]) -> None:
         self.ftp.retrbinary(f"RETR {path}", sink, CHUNK)
 
-    def move(self, path: str, directory: str) -> None:
+    def _ensure(self, directory: str) -> None:
         parts = directory.split("/")
         for depth in range(1, len(parts) + 1):
-            with suppress(error_perm):  # it is there already; if not, the rename says so
+            with suppress(error_perm):  # it is there already; if not, the next command says so
                 self.ftp.mkd("/".join(parts[:depth]))
+
+    def move(self, path: str, directory: str) -> None:
+        self._ensure(directory)
         self.ftp.rename(path, f"{directory}/{PurePosixPath(path).name}")
 
     def delete(self, path: str) -> None:
         self.ftp.delete(path)
+
+    def write(self, path: str, file: IO[bytes]) -> None:
+        """Under another name until it is complete, so that nobody reads half a file."""
+        self._ensure(str(PurePosixPath(path).parent))
+        self.ftp.storbinary(f"STOR {path}.part", file, CHUNK)
+        self.ftp.rename(f"{path}.part", path)
 
 
 class SftpServer:
@@ -67,13 +91,17 @@ class SftpServer:
         self.sftp = sftp
 
     def list(self, directory: str) -> list[RemoteFile]:
+        try:
+            entries = self.sftp.listdir_attr(directory)
+        except FileNotFoundError:
+            return []
         return [
             RemoteFile(
                 f"{directory}/{entry.filename}",
                 entry.st_size,
                 datetime.fromtimestamp(entry.st_mtime, UTC).isoformat(),
             )
-            for entry in self.sftp.listdir_attr(directory)
+            for entry in entries
             if stat.S_ISREG(entry.st_mode)
         ]
 
@@ -82,7 +110,7 @@ class SftpServer:
             while chunk := file.read(CHUNK):
                 sink(chunk)
 
-    def move(self, path: str, directory: str) -> None:
+    def _ensure(self, directory: str) -> None:
         parts = directory.split("/")
         for depth in range(1, len(parts) + 1):
             parent = "/".join(parts[:depth])
@@ -90,15 +118,24 @@ class SftpServer:
                 self.sftp.stat(parent)
             except FileNotFoundError:
                 self.sftp.mkdir(parent)
+
+    def move(self, path: str, directory: str) -> None:
+        self._ensure(directory)
         # Unlike rename, this replaces a file of the same name.
         self.sftp.posix_rename(path, f"{directory}/{PurePosixPath(path).name}")
 
     def delete(self, path: str) -> None:
         self.sftp.remove(path)
 
+    def write(self, path: str, file: IO[bytes]) -> None:
+        """Under another name until it is complete, so that nobody reads half a file."""
+        self._ensure(str(PurePosixPath(path).parent))
+        self.sftp.putfo(file, f"{path}.part")
+        self.sftp.posix_rename(f"{path}.part", path)
+
 
 @contextmanager
-def connect(source: Source) -> Iterator[RemoteServer]:
+def connect(source: Endpoint) -> Iterator[RemoteServer]:
     if source.protocol == "ftp":
         from airflow.providers.ftp.hooks.ftp import FTPHook
 

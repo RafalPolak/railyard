@@ -101,6 +101,49 @@ class LakeTableTest extends LakeSuite {
     wagons(table("silver.events")) shouldBe Set("whole")
   }
 
+  // --- Earlier states -------------------------------------------------------------------------
+
+  test("the table as it was at a moment, also if that state was rolled back later") {
+    events.snapshotAt(spark, Instant.now()) shouldBe None
+    events.readSnapshot(spark, None).count() shouldBe 0
+    events.insertNew(rows(("A", friday, "x")), Seq("wagon"))
+    val (first, then) = (events.current(spark).get, Instant.now())
+    events.insertNew(rows(("B", friday, "x")), Seq("wagon"))
+    val (second, later) = (events.current(spark).get, Instant.now())
+
+    events.snapshotAt(spark, then) shouldBe Some(first)
+    wagons(events.readSnapshot(spark, events.snapshotAt(spark, then))) shouldBe Set("A")
+    events.rollbackTo(spark, first)
+    wagons(table("silver.events")) shouldBe Set("A")
+    events.current(spark) shouldBe Some(first)
+    events.snapshotAt(spark, later) shouldBe Some(second)
+    events.hasSnapshot(spark, second) shouldBe true
+    events.hasSnapshot(spark, 42) shouldBe false
+  }
+
+  test("a session on a branch reads and writes there, whatever the method") {
+    events.insertNew(rows(("A", friday, "x"), ("B", friday, "x")), Seq("wagon"))
+    events.openBranch(spark, "audit_1")
+    spark.conf.set("spark.wap.branch", "audit_1")
+    try {
+      events.insertNew(rows(("C", saturday, "x")), Seq("wagon"))
+      events.deleteAll(spark, "wagon", Seq("A", "it's"))
+      events.deleteAll(spark, "wagon", Seq("B"), also = "note = 'y'")
+      events.deleteAll(spark, "wagon", Nil)
+      events.replaceWhere(rows(("D", saturday, "x")), $"at" >= "2026-03-28")
+      wagons(events.read(spark)) shouldBe Set("B", "D")
+    } finally spark.conf.unset("spark.wap.branch")
+    wagons(events.read(spark)) shouldBe Set("A", "B")
+    events.hasBranch(spark, "audit_1") shouldBe true
+    events.publish(spark, "audit_1") shouldBe true
+    wagons(events.read(spark)) shouldBe Set("B", "D")
+
+    events.openBranch(spark, "audit_2")
+    events.dropBranch(spark, "audit_2")
+    events.dropBranch(spark, "audit_2") // a retry
+    events.hasBranch(spark, "audit_2") shouldBe false
+  }
+
   test("reading a table that nobody has written to gives no rows") {
     events.read(spark).count() shouldBe 0
   }
@@ -125,6 +168,15 @@ class LakeTableTest extends LakeSuite {
   test("an empty work list means there is nothing to do") {
     val list = write(directory, "empty.json", """{"files": []}""")
     an[NoNewData] should be thrownBy landing.workList(list)
+  }
+
+  test("a file is written as a whole, and again if need be") {
+    val landing = context().landing
+    val uri = Files.createTempDirectory("out").resolve("deeper/a.csv").toString
+    Seq("first", "second").foreach(text => landing.write(uri, text.getBytes("UTF-8")))
+    val stream = landing.open(uri)
+    try new String(stream.readAllBytes(), "UTF-8") shouldBe "second"
+    finally stream.close()
   }
 
   test("in production files come from S3") {

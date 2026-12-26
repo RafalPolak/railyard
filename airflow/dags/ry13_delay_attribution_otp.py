@@ -16,10 +16,13 @@ CAUSES = ["gold.delay_cause", "gold.delay_attribution_daily"]
 #: The table with one row per train stays in the lake.
 MARTS = ["gold.train_otp_daily", *CAUSES]
 
+#: The domains whose past matters here
+MADE_OF = ["train_running", "delay_reports", "timetables", "wagon_events"]
+
 
 @dag(
     # Both, because the trains alone do not know why they were late, and the reports not how late.
-    schedule=assets.SILVER["train_running"] & assets.SILVER["delay_reports"],
+    schedule=(assets.SILVER["train_running"] & assets.SILVER["delay_reports"]) | assets.REPROCESSED,
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
     max_active_runs=1,
@@ -37,9 +40,11 @@ MARTS = ["gold.train_otp_daily", *CAUSES]
     ),
 )
 def ry13_delay_attribution_otp():
-    @task
+    @task.short_circuit
     def affected_dates(triggering_asset_events=None, params=None, dag_run=None) -> list[str]:
-        return gold.affected_dates(triggering_asset_events, params["dates"], dag_run.run_after)
+        return gold.affected_dates(
+            triggering_asset_events, params["dates"], dag_run.run_after, MADE_OF
+        )
 
     def job(task_id, name, outlets=(), **params) -> RailyardJobOperator:
         return RailyardJobOperator(

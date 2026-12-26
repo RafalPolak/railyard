@@ -36,10 +36,9 @@ private[jobs] object FleetDatabase {
 
   /** Rows that were written after a point in time. */
   def changes(context: JobContext, table: String, after: Option[Instant]): DataFrame = {
-    val since = after.fold("")(time => s"WHERE updated_at > TIMESTAMP WITH TIME ZONE '${sqlTime(time)}'")
     val columns = (Nothing ++ Tables(table)).map { case (name, expression) => s"$expression AS $name" }
     Lineage.reads("tms", table)
-    query(context, s"SELECT * FROM tms.$table $since")
+    query(context, s"SELECT * FROM tms.$table ${since(after)}")
       .selectExpr(Seq("wagon_no", "updated_at", s"'$table' AS source_table") ++ columns: _*)
   }
 
@@ -47,6 +46,15 @@ private[jobs] object FleetDatabase {
     Lineage.reads("tms", Wagon)
     query(context, s"SELECT wagon_no FROM tms.$Wagon")
   }
+
+  /** Consignment notes that were written after a point in time. */
+  def consignments(context: JobContext, after: Option[Instant]): DataFrame = {
+    Lineage.reads("tms", "consignment")
+    query(context, s"SELECT * FROM tms.consignment ${since(after)}")
+  }
+
+  private def since(after: Option[Instant]): String =
+    after.fold("")(time => s"WHERE updated_at > TIMESTAMP WITH TIME ZONE '${sqlTime(time)}'")
 
   private def sqlTime(time: Instant): String = time.toString.replace('T', ' ').replace("Z", "+00")
 

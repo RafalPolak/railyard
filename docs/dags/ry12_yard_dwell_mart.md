@@ -7,7 +7,8 @@ How long wagons wait in each yard, how many come and go, and how full the classi
 affected_dates → build_dwell → audit → publish → export_mart
 ```
 
-Runs when `silver.wagon_events` has changed, and at 02:00 UTC in any case.
+Runs when `silver.wagon_events` has changed, when somebody has worked out wagon events of the past again (`ry16`), and at
+02:00 UTC in any case.
 
 | Step | Worth knowing |
 |---|---|

@@ -3,6 +3,7 @@ package io.railyard.jobs
 import java.nio.file.{Files, Path}
 import java.sql.{DriverManager, SQLException}
 import java.time.{Instant, LocalDate}
+import scala.jdk.CollectionConverters._
 
 import io.railyard.spark.Lineage
 import org.scalatest.BeforeAndAfterAll
@@ -25,14 +26,20 @@ class MartExportTest extends JobSuite with BeforeAndAfterAll {
 
   override protected def beforeAll(): Unit = {
     super.beforeAll()
-    val migration = Files.readString(Path.of("../db-migrations/warehouse/V6__marts_and_alerts.sql"))
-    execute("CREATE SCHEMA ops")
-    migration
-      .replaceAll("(?m)--.*$", "")
-      .replace("timestamptz", "timestamp with time zone")
-      .split(";")
-      .map(_.trim)
-      .filter(_.nonEmpty)
+    execute("CREATE SCHEMA mart")
+    // The real definitions of the marts, from whichever migration they are in
+    val migrations = Files
+      .list(Path.of("../db-migrations/warehouse"))
+      .toList
+      .asScala
+      .map(_.toString)
+      .filter(_.contains("V"))
+      .toSeq
+    val statements =
+      migrations.flatMap(file => Files.readString(Path.of(file)).replaceAll("(?m)--.*$", "").split(";"))
+    statements
+      .map(_.trim.replace("timestamptz", "timestamp with time zone"))
+      .filter(_.startsWith("CREATE TABLE mart."))
       .foreach(execute)
   }
 

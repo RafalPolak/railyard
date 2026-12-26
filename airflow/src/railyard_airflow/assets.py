@@ -38,8 +38,13 @@ SILVER: dict[str, Asset] = {
         "weather_hourly": "weather_hourly",
         "dim_wagon": "dim_wagon",
         "train_running": "train_running",
+        "consignment": "consignment",
     }.items()
 }
+
+#: Somebody has changed the past (ry16). Its events say which ``domain`` and which days. Not one of
+#: the assets above: these also say how fresh the data is, and old days are not fresh data.
+REPROCESSED = Asset(name="silver.reprocessed", uri="s3://railyard-lake/warehouse/silver")
 
 #: Audited results. Their events carry ``affected_dates`` too.
 GOLD: dict[str, Asset] = {
@@ -48,6 +53,7 @@ GOLD: dict[str, Asset] = {
         "yard_dwell": "yard_dwell_daily",
         "train_otp": "train_otp_daily",
         "delay_attribution": "delay_attribution_daily",
+        "wagon_eta": "wagon_eta",
     }.items()
 }
 
@@ -58,6 +64,7 @@ ALL: dict[str, Asset] = {
         INBOX,
         *LANDING.values(),
         *SILVER.values(),
+        REPROCESSED,
         *GOLD.values(),
     )
 }

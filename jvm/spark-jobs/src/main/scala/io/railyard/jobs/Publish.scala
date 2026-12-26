@@ -34,8 +34,12 @@ private[jobs] object GoldTables {
     Tables.Train.name -> "service_date",
     Tables.OtpDay.name -> "service_date",
     Tables.DelayCause.name -> "service_date",
-    Tables.DelayDay.name -> "service_date"
+    Tables.DelayDay.name -> "service_date",
+    Tables.WagonEta.name -> "as_of"
   )
+
+  /** Tables that grow with every run although only the newest rows matter: their mart has nothing else. */
+  val NewestOnly: Set[String] = Set(Tables.WagonEta.name)
 
   /** The tables in the parameter `tables`. A typo is an error and not an empty result. */
   def named(context: JobContext): Seq[LakeTable] =

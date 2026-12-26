@@ -252,6 +252,16 @@ final case class WagonDimRow(
     hash_diff: String
 )
 
+/** Where a loaded wagon has to go. A code that nobody knows leaves the place empty. */
+final case class ConsignmentRow(
+    consignment_no: String,
+    wagon_no: String,
+    origin_id: Option[Int],
+    destination_id: Option[Int],
+    released_at: Instant,
+    updated_at: Instant
+)
+
 final case class WeatherRow(
     location_id: Int,
     hour_utc: Instant,
@@ -360,6 +370,38 @@ final case class DelayDayRow(
     trains: Long
 )
 
+/** What we expected at `as_of` about the arrival of a loaded wagon.
+  *
+  * @param train_uid
+  *   the train that it is on, `next_train_uid` the one that it will be put on
+  * @param eta_ts
+  *   missing if no train leads there
+  * @param planned_eta_ts
+  *   the arrival if all trains were on time from now on
+  * @param slack_min
+  *   how much later it could be ready without missing a train, at the tightest change
+  * @param risk_reason
+  *   MISSED_CONNECTION, NO_ROOM, TIGHT_CONNECTION, BAD_ORDER or NO_ROUTE
+  */
+final case class WagonEtaRow(
+    as_of: Instant,
+    wagon_no: String,
+    consignment_no: String,
+    destination_id: Int,
+    location_id: Int,
+    state: String,
+    train_uid: Option[String],
+    next_train_uid: Option[String],
+    next_departure_ts: Option[Instant],
+    changes: Option[Int],
+    eta_ts: Option[Instant],
+    planned_eta_ts: Option[Instant],
+    slack_min: Option[Long],
+    confidence: String,
+    at_risk: Boolean,
+    risk_reason: Option[String]
+)
+
 final case class DqResultRow(
     run_id: String,
     checked_at: Instant,
@@ -406,6 +448,7 @@ object Tables {
   val Weather: LakeTable = table[WeatherRow]("silver.weather_hourly", "days(hour_utc)")
   val FleetChanges: LakeTable = table[FleetChangeRow]("bronze.wagon_master_changes")
   val WagonDim: LakeTable = table[WagonDimRow]("silver.dim_wagon")
+  val Consignment: LakeTable = table[ConsignmentRow]("silver.consignment")
   val TrainRunning: LakeTable = table[TrainRunningRow]("bronze.train_running", ByIngestion)
   val TrainRunningRejects: LakeTable = table[MessageRejectRow]("bronze.train_running_rejects", ByIngestion)
   val TrainPassing: LakeTable = table[TrainPassingRow]("silver.train_running", "service_date")
@@ -417,7 +460,10 @@ object Tables {
   val DelayCause: LakeTable = table[DelayCauseRow]("gold.delay_cause", "service_date")
   val DelayDay: LakeTable = table[DelayDayRow]("gold.delay_attribution_daily", "service_date")
 
+  /** One small partition per forecast, so that one of them can be replaced. */
+  val WagonEta: LakeTable = table[WagonEtaRow]("gold.wagon_eta", "as_of")
+
   /** What can be audited on a branch, published and exported. */
-  val Gold: Seq[LakeTable] = Seq(YardDay, TrackHour, Train, OtpDay, DelayCause, DelayDay)
+  val Gold: Seq[LakeTable] = Seq(YardDay, TrackHour, Train, OtpDay, DelayCause, DelayDay, WagonEta)
   val DqResults: LakeTable = table[DqResultRow]("audit.dq_results", "days(checked_at)")
 }

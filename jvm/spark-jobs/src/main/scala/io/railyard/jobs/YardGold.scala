@@ -59,6 +59,14 @@ object YardGold extends SparkJob {
     result
   }
 
+  /** Events of the same second in the order of a wagon's life. */
+  private[jobs] val orderOfLife: Column = {
+    val order = Seq("ARRIVED", "BAD_ORDERED", "INSPECTED", "HUMPED", "CLASSIFIED", "ASSEMBLED", "DEPARTED")
+    order.zipWithIndex.foldLeft(lit(order.size): Column) { case (otherwise, (kind, place)) =>
+      when(col("event_type") === kind, place).otherwise(otherwise)
+    }
+  }
+
   /** The stay of a wagon in a yard, from its events.
     *
     * Reports get lost. If the arrival is missing, the first thing that happened in the yard stands for it. If
@@ -66,12 +74,7 @@ object YardGold extends SparkJob {
     * lost report would leave a wagon in the yard forever.
     */
   private[jobs] def visitsOf(events: DataFrame, yards: DataFrame): DataFrame = {
-    // Events of the same second in the order of a wagon's life
-    val order = Seq("ARRIVED", "BAD_ORDERED", "INSPECTED", "HUMPED", "CLASSIFIED", "ASSEMBLED", "DEPARTED")
-    val rank = order.zipWithIndex.foldLeft(lit(order.size): Column) { case (otherwise, (kind, place)) =>
-      when(col("event_type") === kind, place).otherwise(otherwise)
-    }
-    val life = Window.partitionBy("wagon_no").orderBy(col("event_ts"), rank)
+    val life = Window.partitionBy("wagon_no").orderBy(col("event_ts"), orderOfLife)
     def of(kind: String, value: Column = col("event_ts")): Column = when(col("event_type") === kind, value)
     // It goes on being the same visit as long as nothing says otherwise
     val goesOn = col("last_place") === col("location_id") && col("last_event") =!= "DEPARTED" &&

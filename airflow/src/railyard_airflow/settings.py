@@ -34,6 +34,11 @@ def docker_network() -> str:
     return os.environ.get("RAILYARD_DOCKER_NETWORK", "railyard_jobs")
 
 
+def platform_network() -> str:
+    """The network of the platform itself. Only for containers of our own Airflow image."""
+    return os.environ.get("RAILYARD_PLATFORM_NETWORK", "railyard_platform")
+
+
 def job_image(name: str) -> str:
     """A DAG and the jobs it starts are deployed together, so one tag covers all job images."""
     return f"railyard/{name}:{os.environ.get('RAILYARD_JOB_IMAGE_TAG', 'dev')}"
