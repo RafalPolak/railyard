@@ -20,8 +20,12 @@ public record Dispatch(
         DispatchRequest request, List<FeedItem> items, Map<String, byte[]> truth, Map<String, Object> summary) {
 
     public static Dispatch prepare(DispatchRequest request) {
-        World world =
-                World.simulate(Scenario.load(request.scenario()), request.startDate(), request.days(), request.seed());
+        World world = World.simulate(
+                Scenario.load(request.scenario()),
+                request.startDate(),
+                request.days(),
+                request.seed(),
+                request.volume());
         Map<String, Double> rates = Faults.profiles().get(request.faultProfile());
         List<Faults.Injected> injected = new ArrayList<>();
 
@@ -63,6 +67,7 @@ public record Dispatch(
         summary.put("start_date", request.startDate().toString());
         summary.put("days", request.days());
         summary.put("seed", request.seed());
+        summary.put("volume", request.volume());
         summary.put("fault_profile", request.faultProfile());
         summary.put("published", published);
         summary.put("truth", truth);

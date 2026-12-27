@@ -118,7 +118,8 @@ final class Simulation {
         for (int i = 0; i < network.fleet().wagons(); i++) {
             WagonType type = rng.pick(network.wagonTypes(), WagonType::share);
             int serial = serials.merge(type.series(), 1, Integer::sum);
-            String first11 = "3104%s%03d".formatted(type.series(), serial);
+            // More than 999 wagons of a series continue under the next interoperability code: 31, 32, ...
+            String first11 = "%d04%s%03d".formatted(31 + serial / 1000, type.series(), serial % 1000);
             WagonNumber number = new WagonNumber(first11 + WagonNumber.checkDigit(first11));
             fleet.add(new Wagon(
                     number, type, rng.pick(network.railwayUndertakings()).code()));

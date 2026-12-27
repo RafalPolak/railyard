@@ -8,6 +8,10 @@ freshness:
   # Published at 05:00 local time, and it needs a while to get here
   - { asset: silver.delay_reports, daily_by: "06:00", critical: true }
   - { asset: silver.schedule, max_age: P8D }
+  # One silent partner does not show in the tables above as long as the other one reports.
+  - { source: ftp_partner_a, max_age: PT3H, critical: true }
+  - { source: ftp_partner_b, max_age: PT3H, critical: true }
+  - { source: sftp_infra_manager, max_age: P1DT3H }
   - { asset: gold.yard_dwell, max_age: PT26H }
   - { asset: gold.delay_attribution, max_age: PT26H }
   - { asset: gold.wagon_eta, max_age: PT2H }

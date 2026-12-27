@@ -16,7 +16,7 @@ fetch_manifest → detect_changes ─(nothing new: stop)─┬→ load_<table> �
 | `mark_loaded` | Marks the files as loaded and updates the `ref.*` assets |
 
 **All or nothing.** One bad row rejects its file; the log lists the first ten errors. A file that does
-not match the manifest's checksum is retried once, because the registry may be replacing it.
+not match the manifest's checksum is fetched again a little later, because the registry may be replacing it.
 
 **Nothing is deleted.** Rows that disappear from the registry get `active = false`.
 

@@ -31,7 +31,7 @@ services:
       postgres: { condition: service_healthy }
 
   postgres:
-    image: postgres:17.12-alpine
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     environment: { POSTGRES_USER: test, POSTGRES_PASSWORD: test }
     tmpfs: [/var/lib/postgresql/data]
     healthcheck:
@@ -39,8 +39,26 @@ services:
       start_period: 20s
       start_interval: 500ms
 
+  # Mutation tests for the Python rules (just mutation)
+  mutmut:
+    extends: { service: py }
+    entrypoint: ["bash", "/repo/airflow/tests/mutate.sh"]
+
+  # Looks for known holes in the images (just scan). Reads them through Docker, and changes nothing there.
+  trivy:
+    image: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    entrypoint: ["sh", "/repo/scripts/scan.sh"]
+    environment:
+      # Only if something re-signs your HTTPS traffic: see docs/runbooks/local-stack.md
+      SSL_CERT_FILE: ${TOOLS_CA_FILE:+/ca.pem}
+    volumes:
+      - .:/repo
+      - ${TOOLS_CA_FILE:-/dev/null}:/ca.pem:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - trivy-cache:/root/.cache/trivy
+
   jvm:
-    image: gradle:9.9.4-jdk21-noble
+    image: gradle:9.9.4-jdk21-noble@sha256:69108f9fa0a38abd5493eb6e491e755f808517be5b6a87cb6dfe729844f59fc0
     working_dir: /repo/jvm
     environment:
       GRADLE_USER_HOME: /cache
@@ -50,3 +68,4 @@ services:
 
 volumes:
   gradle-cache:
+  trivy-cache:

@@ -1,6 +1,6 @@
 # Spark plus the lakehouse jars every Railyard Spark job needs. Job images build on top of this.
 # Version rule: iceberg-spark-runtime must exist for the Spark minor version (ADR-0003).
-FROM spark:4.1.4-scala2.13-java21-ubuntu
+FROM spark:4.1.4-scala2.13-java21-ubuntu@sha256:fde6b00cf6f48b90229e036a4653a5503b97b893d5ae7de77bb8a4a1287e4d45
 
 ARG ICEBERG_VERSION=1.12.0
 ARG POSTGRES_JDBC_VERSION=42.7.15

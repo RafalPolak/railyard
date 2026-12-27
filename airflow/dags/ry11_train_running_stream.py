@@ -43,6 +43,17 @@ def ry11_train_running_stream():
         Registry().save_watermark(PIPELINE, watermark, run_id)
         outlet_events[TRAIN_RUNNING].extra = {"affected_dates": affected}
 
+    # ry13 waits for news about trains and about delays, and the delay reports of these days may
+    # have come long ago. So say what has happened: the past was worked out again (as after ry16).
+    @task(outlets=[assets.REPROCESSED])
+    def announce_late_timetable(days: list[str] | None, outlet_events=None) -> None:
+        if not days:
+            raise AirflowSkipException("all trains had their timetable in time")
+        outlet_events[assets.REPROCESSED].extra = {
+            "domain": "train_running",
+            "affected_dates": days,
+        }
+
     @task.short_circuit
     def detect_running_anomalies(anomalies: list[dict]) -> bool:
         return bool(anomalies)
@@ -80,7 +91,8 @@ def ry11_train_running_stream():
         **SPARK,
     )
     anomalies = silver.output["anomalies"]
-    dq >> commit_watermark(stream.output["watermark"], affected)
+    committed = commit_watermark(stream.output["watermark"], affected)
+    dq >> committed >> announce_late_timetable(silver.output["replanned"])
     detect_running_anomalies(anomalies) >> notify(anomalies)
 
 

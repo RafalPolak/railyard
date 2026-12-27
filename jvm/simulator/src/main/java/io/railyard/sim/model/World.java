@@ -15,7 +15,12 @@ public record World(
         History history) {
 
     public static World simulate(Scenario scenario, LocalDate start, int days, long seed) {
-        Network network = Network.load();
+        return simulate(scenario, start, days, seed, 1);
+    }
+
+    /** @param volume how many times the usual number of wagons */
+    public static World simulate(Scenario scenario, LocalDate start, int days, long seed, int volume) {
+        Network network = Network.load().times(volume);
         Timetable timetable = Timetable.plan(network, start, days, seed);
         History history = Simulation.run(network, timetable, scenario, start, days, seed);
         return new World(network, scenario, start, days, seed, timetable, history);

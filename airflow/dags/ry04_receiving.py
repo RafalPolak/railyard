@@ -22,7 +22,7 @@ def receiving_dag(source: Source) -> None:
         catchup=False,
         max_active_runs=1,
         dagrun_timeout=timedelta(minutes=30),
-        default_args=settings.DEFAULT_ARGS | {"retries": 3},
+        default_args=settings.DEFAULT_ARGS,
         tags=["tier:2", "domain:receiving"],
         doc_md=settings.load_doc("ry04_receiving"),
         on_failure_callback=notifiers.run_failed(

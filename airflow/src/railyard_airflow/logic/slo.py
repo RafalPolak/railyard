@@ -28,7 +28,9 @@ class _Rule(BaseModel):
 class Freshness(_Rule):
     """Either new data every so often, or once a day before a certain time (UTC)."""
 
-    asset: str
+    #: One of the two: a table, or a partner who sends files
+    asset: str | None = None
+    source: str | None = None
     max_age: timedelta | None = None
     daily_by: time | None = None
     #: Whether somebody has to be told at once.
@@ -36,9 +38,15 @@ class Freshness(_Rule):
 
     @model_validator(mode="after")
     def one_of_both(self) -> Freshness:
+        if (self.asset is None) == (self.source is None):
+            raise ValueError("give either asset or source")
         if (self.max_age is None) == (self.daily_by is None):
-            raise ValueError(f"{self.asset}: give either max_age or daily_by")
+            raise ValueError(f"{self.subject}: give either max_age or daily_by")
         return self
+
+    @property
+    def subject(self) -> str:
+        return self.asset or f"files from {self.source}"
 
 
 class Volume(_Rule):
@@ -101,7 +109,7 @@ def freshness(rule: Freshness, latest: datetime | None, now: datetime) -> Findin
     def finding(status: str, observed: str, expected: str) -> Finding:
         if status == CRITICAL and not rule.critical:
             status = WARN
-        return Finding("freshness", rule.asset, status, observed, expected)
+        return Finding("freshness", rule.subject, status, observed, expected)
 
     if rule.max_age is not None:
         expected = f"at most {_length(rule.max_age)} old"

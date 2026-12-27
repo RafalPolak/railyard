@@ -10,8 +10,11 @@ from typing import Any
 #: Baseline for every task. DAGs override single values, never the whole dictionary.
 DEFAULT_ARGS: dict[str, Any] = {
     "owner": "railyard",
-    "retries": 1,
+    # After 10, 20, 40 and 80 seconds. A service that restarts must not cost us a run (e2e/chaos).
+    "retries": 4,
     "retry_delay": timedelta(seconds=10),
+    "retry_exponential_backoff": True,
+    "max_retry_delay": timedelta(minutes=5),
     "execution_timeout": timedelta(minutes=5),
 }
 

@@ -1,10 +1,8 @@
 # Build context: repository root.
+FROM apache/airflow:slim-3.4.1-python3.12@sha256:905da62be50f8121ff4ee61efd567bf196ac575dd86f5fce487fdb53ef06f4f8 AS runtime
+# The same versions once more, for the constraints
 ARG AIRFLOW_VERSION=3.4.1
 ARG PYTHON_VERSION=3.12
-
-FROM apache/airflow:slim-${AIRFLOW_VERSION}-python${PYTHON_VERSION} AS runtime
-ARG AIRFLOW_VERSION
-ARG PYTHON_VERSION
 
 COPY --chown=airflow:root airflow/requirements.txt /opt/railyard/requirements.txt
 RUN uv pip install --no-cache \
@@ -20,9 +18,12 @@ COPY --chown=airflow:root docs/dags /opt/railyard/docs/dags
 COPY --chown=airflow:root infra/airflow/pools.json /opt/railyard/pools.json
 COPY --chown=airflow:root airflow/plugins /opt/airflow/plugins
 COPY --chown=airflow:root airflow/dags /opt/airflow/dags
+# The user `airflow`, as in the base image. Written down, so that a change there cannot make us root.
+USER 50000
 
 # Airflow does not run on Windows, so tests, mypy and coverage always run in this image.
 FROM runtime AS test
 COPY --chown=airflow:root airflow/requirements-dev.txt /opt/railyard/
 RUN uv pip install --no-cache --requirement /opt/railyard/requirements-dev.txt
+USER 50000
 WORKDIR /repo/airflow

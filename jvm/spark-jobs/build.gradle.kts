@@ -3,6 +3,9 @@ plugins {
     `java-library-distribution`
 }
 
+// The Kafka client brings its own edition of lz4. Spark has one already.
+configurations.all { exclude(group = "at.yawk.lz4") }
+
 dependencies {
     implementation(project(":domain"))
     implementation(project(":parsers"))
@@ -17,6 +20,7 @@ dependencies {
             exclude(group = group)
         }
     }
+    constraints { implementation(libs.spark.kafka.client) }
     testImplementation(libs.embedded.kafka)
     testImplementation(libs.h2)
     testImplementation(testFixtures(project(":spark-common")))

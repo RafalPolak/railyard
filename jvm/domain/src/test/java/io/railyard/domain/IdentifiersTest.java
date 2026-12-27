@@ -15,7 +15,7 @@ class IdentifiersTest {
     void locationCodeRoundTrips() {
         assertThat(LocationCode.parse("XA10010")).isEqualTo(new LocationCode("XA", "10010"));
         assertThat(new LocationCode("XA", "10010")).hasToString("XA10010");
-        assertThat(LocationCode.validate("XA10010").errors()).isEmpty();
+        assertThat(LocationCode.validate("XA10010")).isEqualTo(Validation.valid(LocationCode.parse("XA10010")));
     }
 
     @ParameterizedTest
@@ -30,6 +30,7 @@ class IdentifiersTest {
     void theSameNumberOnAnotherDayIsAnotherTrain() {
         TrainUid friday = TrainUid.parse("60100/2026-03-27");
         assertThat(friday).isEqualTo(new TrainUid("60100", LocalDate.of(2026, 3, 27)));
+        assertThat(TrainUid.validate("60100/2026-03-27")).isEqualTo(Validation.valid(friday));
         assertThat(friday).hasToString("60100/2026-03-27").isNotEqualTo(TrainUid.parse("60100/2026-03-28"));
     }
 
@@ -54,6 +55,7 @@ class IdentifiersTest {
     void theFirstDigitOfADelayCauseIsItsGroup(String code, DelayCause.Group group) {
         assertThat(new DelayCause(code).group()).isEqualTo(group);
         assertThat(new DelayCause(code)).hasToString(code);
+        assertThat(DelayCause.validate(code)).isEqualTo(Validation.valid(new DelayCause(code)));
     }
 
     @ParameterizedTest

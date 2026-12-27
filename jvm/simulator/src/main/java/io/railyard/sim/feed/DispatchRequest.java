@@ -14,6 +14,7 @@ import java.util.Set;
  *
  * @param faultProfile a profile of {@code sim/faults.yaml}; null = what the scenario suggests
  * @param targets null or empty = all
+ * @param volume how many times the usual number of wagons, for load tests; null = once
  */
 public record DispatchRequest(
         String scenario,
@@ -21,9 +22,17 @@ public record DispatchRequest(
         int days,
         long seed,
         @JsonProperty("fault_profile") String faultProfile,
-        Set<Target> targets) {
+        Set<Target> targets,
+        Integer volume) {
 
     private static final int MAX_DAYS = 14;
+    /** Wagon numbers have room for this many. */
+    private static final int MAX_VOLUME = 20;
+
+    public DispatchRequest(
+            String scenario, LocalDate startDate, int days, long seed, String faultProfile, Set<Target> targets) {
+        this(scenario, startDate, days, seed, faultProfile, targets, null);
+    }
 
     /** Collects everything that is wrong, so nobody has to fix a request one error at a time. */
     public DispatchRequest {
@@ -38,6 +47,10 @@ public record DispatchRequest(
         }
         if (days < 1 || days > MAX_DAYS) {
             problems.add("days must be between 1 and " + MAX_DAYS);
+        }
+        volume = volume == null ? Integer.valueOf(1) : volume;
+        if (volume < 1 || volume > MAX_VOLUME) {
+            problems.add("volume must be between 1 and " + MAX_VOLUME);
         }
         if (faultProfile != null && !Faults.profiles().containsKey(faultProfile)) {
             problems.add("fault_profile must be one of " + Faults.profiles().keySet());

@@ -3,6 +3,7 @@
   "start_date" : "2026-03-27",
   "days" : 3,
   "seed" : 42,
+  "volume" : 1,
   "fault_profile" : "mild",
   "published" : {
     "ftp_a" : 90,

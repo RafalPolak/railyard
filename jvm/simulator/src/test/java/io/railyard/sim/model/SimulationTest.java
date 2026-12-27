@@ -10,6 +10,7 @@ import io.railyard.domain.WagonNumber;
 import io.railyard.sim.model.History.Incident;
 import io.railyard.sim.model.History.Passing;
 import io.railyard.sim.model.History.PassingKind;
+import io.railyard.sim.model.History.TrainRun;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -101,6 +102,23 @@ class SimulationTest {
                     }
                 });
         assertThat(last).hasSize(3);
+    }
+
+    @Test
+    void moreVolumeMeansMoreWagonsOnTheSameTrains() {
+        World usual = World.simulate(Scenario.load("dst_weekend"), START, 2, 42);
+        World more = World.simulate(Scenario.load("dst_weekend"), START, 2, 42, 4);
+        assertThat(more.history().fleet())
+                .hasSize(4 * usual.history().fleet().size())
+                .extracting(History.Wagon::number)
+                .doesNotHaveDuplicates();
+        assertThat(more.history().wagonEvents().size())
+                .isBetween(
+                        3 * usual.history().wagonEvents().size(),
+                        5 * usual.history().wagonEvents().size());
+        assertThat(more.history().runs())
+                .extracting(TrainRun::uid)
+                .isEqualTo(usual.history().runs().stream().map(TrainRun::uid).toList());
     }
 
     @Test

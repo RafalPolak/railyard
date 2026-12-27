@@ -11,6 +11,7 @@ from airflow.providers.docker.exceptions import (
 from airflow.providers.docker.operators.docker import DockerOperator
 from airflow.sdk import Asset
 from airflow.sdk.exceptions import AirflowException, AirflowFailException
+from docker.errors import APIError
 
 from railyard_airflow.operators import job
 from railyard_airflow.operators.job import RailyardJobOperator
@@ -46,6 +47,13 @@ def connections(monkeypatch):
         "AIRFLOW_CONN_OBJECT_STORE",
         json.dumps({"conn_type": "aws", "login": "key", "password": "s3-secret", "extra": store}),
     )
+
+
+@pytest.fixture(autouse=True)
+def docker_client():
+    with mock.patch.object(DockerOperator, "cli", new_callable=mock.PropertyMock) as base:
+        base.return_value.containers.return_value = []
+        yield base.return_value
 
 
 def operator(**kwargs):
@@ -193,3 +201,31 @@ def test_defaults_that_the_platform_relies_on(monkeypatch):
         "force",
     )
     assert "params_for_job" in task.template_fields
+
+
+def test_a_new_attempt_removes_the_container_of_the_one_before(docker_client, monkeypatch):
+    monkeypatch.setenv("RAILYARD_DOCKER_NETWORK", "here_jobs")
+    docker_client.containers.return_value = [{"Id": "still running"}, {"Id": "just gone"}]
+    docker_client.remove_container.side_effect = [None, APIError("no such container")]
+    task, result, _ = run([OK])
+    assert result["status"] == "OK"
+    docker_client.containers.assert_called_once_with(
+        all=True, filters={"label": "railyard.task=here_jobs/d/r/g.t"}
+    )
+    assert docker_client.remove_container.mock_calls == [
+        mock.call("still running", force=True),
+        mock.call("just gone", force=True),
+    ]
+    # The same run of another stack on this machine has another label, and is left alone.
+    assert task.labels == {"railyard.task": "here_jobs/d/r/g.t"}
+
+
+def test_the_container_gets_no_rights_that_it_does_not_need(docker_client):
+    plain = docker_client.create_host_config
+    operator(mem_limit="3g").cli.create_host_config(mem_limit="3g")
+    plain.assert_called_once_with(
+        mem_limit="3g",
+        cap_drop=["ALL"],
+        security_opt=["no-new-privileges:true"],
+        pids_limit=2048,
+    )

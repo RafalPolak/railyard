@@ -36,8 +36,6 @@ def ry09_weather_enrichment():
         map_index_template="{{ map_label }}",
         retries=5,
         retry_delay=timedelta(seconds=5),
-        retry_exponential_backoff=True,
-        max_retry_delay=timedelta(minutes=5),
     )
     def fetch_weather(location: dict, data_interval_start=None) -> dict:
         from airflow.sdk import get_current_context

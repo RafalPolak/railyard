@@ -13,6 +13,8 @@ from railyard_airflow.logic.slo import Finding, Slos
 
 Row = dict[str, str]
 
+LAST_FILES = "SELECT source, max(received_at) FROM ops.file_receipt GROUP BY source"
+
 FILES = """
     SELECT 'files from ' || source, count(*) FILTER (WHERE status = 'QUARANTINED'), count(*)
     FROM ops.file_registry WHERE received_at > now() - %s * interval '1 day' GROUP BY source
@@ -22,7 +24,8 @@ FILES = """
 RECORDS = """
     SELECT 'records in ' || split_part(job_run_id, '/', 1), sum(rows_rejected), sum(rows_in)
     FROM ops.job_runs
-    WHERE job = 'bronze-load' AND exit_code = 0 AND finished_at > now() - %s * interval '1 day'
+    WHERE job IN ('bronze-load', 'train-running-stream') AND exit_code = 0
+        AND finished_at > now() - %s * interval '1 day'
     GROUP BY 1
 """
 
@@ -65,15 +68,22 @@ def _many(hook: Any, sql: str, rows: Sequence[Mapping[str, Any]]) -> None:
 
 
 def freshness(slos: Slos, events: Mapping[Any, Any], inlets: Mapping[str, Any]) -> list[Row]:
-    """When did each asset change last? Airflow knows, because every change is an event.
+    """When did each asset change last, and when did we hear from each partner?
+
+    Airflow knows about assets, because every change is an event. A table stays fresh as long as one
+    of several partners reports, so partners have rules of their own.
 
     :param events: the ``inlet_events`` of the task
     :param inlets: asset name to asset
     """
     now, found = datetime.now(UTC), []
+    heard: dict[str | None, datetime] = dict(_warehouse().get_records(LAST_FILES))
     for rule in slos.freshness:
-        latest = list(events[inlets[rule.asset]].ascending(False).limit(1))
-        found.append(slo.freshness(rule, latest[0].timestamp if latest else None, now))
+        latest = heard.get(rule.source)
+        if rule.asset:
+            event = list(events[inlets[rule.asset]].ascending(False).limit(1))
+            latest = event[0].timestamp if event else None
+        found.append(slo.freshness(rule, latest, now))
     return [finding.as_dict() for finding in found]
 
 

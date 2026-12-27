@@ -1,7 +1,6 @@
 """ry09: the whole DAG with a real Postgres, a fake object store and a fake weather service."""
 
 import json
-from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -44,11 +43,7 @@ def places(warehouse):
 
 
 @pytest.fixture
-def run_hour(run_dag, dagbag, monkeypatch):
-    # The pauses between attempts are the point of retries, but not of these tests.
-    fetch = dagbag.dags[DAG_ID].get_task("fetch_weather")
-    monkeypatch.setitem(fetch.partial_kwargs, "retry_delay", timedelta(0))
-    monkeypatch.setitem(fetch.partial_kwargs, "retry_exponential_backoff", 0)
+def run_hour(run_dag):
     # The run at 02:05 covers the interval that began at 01:05
     return lambda: run_dag(DAG_ID, logical_date=pendulum.datetime(2026, 3, 29, 2, 5, tz="UTC"))
 

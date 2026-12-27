@@ -16,7 +16,8 @@ from railyard_airflow import notifiers, settings, signal_check
     catchup=False,
     max_active_runs=1,
     dagrun_timeout=timedelta(minutes=10),
-    default_args=settings.DEFAULT_ARGS | {"execution_timeout": timedelta(minutes=1)},
+    # One more try is enough: whoever asks how things are does not want to wait for better times.
+    default_args=settings.DEFAULT_ARGS | {"retries": 1, "execution_timeout": timedelta(minutes=1)},
     tags=["tier:1", "domain:platform"],
     doc_md=settings.load_doc("ry01_signal_check"),
     # The run fails only if the signal box itself breaks. DOWN signals go through send_alert.

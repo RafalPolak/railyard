@@ -5,10 +5,11 @@ FTP, SFTP, Kafka, a database and HTTP APIs, and routes them through a lakehouse 
 
 **Stack:** Airflow 3 · Java 21 · Scala 2.13 on Spark 4.1 · Apache Iceberg · PostgreSQL · Docker Compose
 
-**Status:** Phases 0 to 5 of the [plan](docs/PLAN.md) work: the stack, a simulator that produces the feeds, and all eighteen DAGs
+**Status:** All phases of the [plan](docs/PLAN.md) are done: the stack, a simulator that produces the feeds, and eighteen DAGs
 that bring them from FTP, SFTP, Kafka, a database and an HTTP API to audited results: how long wagons wait in the yards,
 which trains were late and why, and when each wagon will arrive. Partners get reports, the past can be corrected, and the
-platform cleans up after itself. What is left is hardening.
+platform cleans up after itself. A nightly workflow plays storms and partner outages, kills services in the middle of their work,
+and compares the result with what the simulator knows. All of it runs on your machine too.
 
 ## Quick start
 
@@ -22,24 +23,79 @@ just up
 `just up` creates `.env` with random passwords, builds the images, starts the stack and waits until it is healthy.
 Then open Airflow at <http://localhost:8080>. The user is `admin`; the password is `AIRFLOW_ADMIN_PASSWORD` in `.env`.
 
-## Try it
+## A walk through the yard
 
-1. In Airflow, trigger `ry03_scenario_dispatcher` and keep the default values. It publishes three simulated days: 180
-   trains, 26,000 wagon events and a clock change, with the mistakes that real partners make.
-2. Trigger `ry02_reference_data`. It loads the master data from FTP into the warehouse. Trigger it again: nothing is new,
-   so it stops early.
-3. Trigger the three `ry04_receiving__*` DAGs, or wait: they run every 10 to 60 minutes. Everything else follows by
-   itself. `ry05` sorts the files, and `ry06` to `ry08` load timetables, wagon events and delay reports. It takes about
-   four minutes, mostly for starting Spark containers.
-4. Trigger `ry10_wagon_fleet_scd2` for the history of the fleet and `ry11_train_running_stream` for the messages from Kafka,
-   or wait for their next hour or ten minutes.
-5. `ry12_yard_dwell_mart` and `ry13_delay_attribution_otp` start by themselves when the data is there. With `just up-all`
-   instead of `just up` you can look at the results in Grafana, at <http://localhost:3000>. They are compared with what the
-   simulator knows by `just e2e`.
-6. Ask for a forecast: trigger `ry14_wagon_eta_planner` with *Moment of the forecast* `2026-03-28T10:00:00Z`, and
-   `ry18_partner_outbound` with the day `2026-03-30` to send the partners their reports.
-7. See what came out: `ops.file_registry` and `ops.job_runs` in the warehouse, broken files in the mails, and the silver
-   and gold tables with `just sql`. The [runbook](docs/runbooks/local-stack.md) has the addresses.
+Half an hour, most of it waiting for Spark. Start with `just up-all` instead of `just up` if you want to see the dashboards.
+
+### 1. Let the partners send something
+
+In Airflow, trigger `ry03_scenario_dispatcher` and keep the default values. That is three simulated days with 180 trains,
+26,396 wagon movements and a clock change, with the mistakes that real partners make. Then trigger `ry02_reference_data`, which
+loads the master data: places, codes, wagon types.
+
+### 2. Watch the files being sorted
+
+Trigger the three `ry04_receiving__*` DAGs, or wait: they run every 10 to 60 minutes. From here on nobody has to do anything.
+Finished files are fetched, `ry05_hump_router` looks *into* each one to find out what it is, and `ry06` to `ry08` load timetables,
+wagon movements and delay reports. After about five minutes, the books are closed:
+
+```
+docker compose exec warehouse-postgres psql -U warehouse -c "SELECT status, count(*) FROM ops.file_registry GROUP BY 1"
+
+   status    | count
+-------------+-------
+ PARSED      |   408
+ QUARANTINED |    11
+```
+
+Eleven files were broken on purpose: cut off, in the wrong encoding, or empty. The partners were told, in the mails at
+<http://localhost:8025>. The corrected files are among the 408.
+
+### 3. Ask how it went
+
+`ry12_yard_dwell_mart` and `ry13_delay_attribution_otp` have started by themselves. Trigger `ry11_train_running_stream` if you do
+not want to wait ten minutes for the messages from Kafka. In Grafana (<http://localhost:3000>) or in the schema `mart`:
+
+- **Were the trains on time?** 132 of 170 arrivals were at most five minutes late. Two trains were cancelled, and eight were still
+  on their way at the end.
+- **Whose fault was it?** Of about 1,300 minutes, rolling stock caused 560 and the infrastructure 510. That includes what
+  delays did to other trains: `62007` waited twelve minutes at Stara Wólka for wagons of a train that had broken down.
+- **How long do wagons wait?** Half of them less than four hours in Eastfield, but five in Stara Wólka.
+
+### 4. Look ahead
+
+Trigger `ry10_wagon_fleet_scd2`, which also brings the consignment notes, and then `ry14_wagon_eta_planner` with *Moment of the
+forecast* `2026-03-28T10:00:00Z`. It forecasts 1,032 loaded wagons as if it were that Saturday morning. 380 are at risk, nearly
+all because their trains are full.
+
+### 5. Make a mistake, and take it back
+
+Retire the code of Quarry Hill, as somebody might do in the master data:
+
+```
+docker compose exec warehouse-postgres psql -U warehouse -c "UPDATE ref.location_xref SET active = false WHERE code = 'XA10130'"
+```
+
+Trigger `ry16_reprocessing_controller` for `2026-03-27` and keep *Only show what would change*. The mail says how many movements
+would disappear. Run it again without that: a day that loses more than 5 % of its rows is not plausible, so it refuses. Repair
+the code (`active = true`), and the same order reports that nothing would change. The page of the DAG describes how to publish a
+change and how to undo it.
+
+### 6. Break something
+
+```
+docker compose kill ftp
+```
+
+Trigger `ry01_signal_check`: a red square, and a mail. `docker compose start ftp`, and the next run is green. What happens in
+less friendly moments is what `just chaos` plays, on a stack of its own.
+
+### 7. Send the reports
+
+Trigger `ry18_partner_outbound` with the day `2026-03-30`. Three partners get a ZIP file with the movements of their own wagons.
+Trigger it again: nothing is sent twice.
+
+**When something does not look like this,** start with [the local stack](docs/runbooks/local-stack.md).
 
 ## Everyday commands
 
@@ -48,6 +104,9 @@ Then open Airflow at <http://localhost:8080>. The user is `admin`; the password 
 | `just test` | All tests, with the 95 % coverage gates |
 | `just up-all` | The stack with dashboards (Grafana) and lineage (Marquez), about 1.5 GB more |
 | `just e2e` / `just e2e-all` | End-to-end tests against the running stack / against one from `up-all` |
+| `just scenario storm` | Play a scenario on a stack of its own and judge the result: `storm`, `partner_outage`, `schema_drift` |
+| `just chaos` / `just volume` | Kill services in the middle of their work / ten times the wagons, each on a stack of its own |
+| `just mutation` / `just scan` | Would the tests notice a mistake? / known holes in our images |
 | `just sim --scenario=storm` | Publish a scenario from the command line |
 | `just live --speed=60` | Play a scenario that starts today, an hour per minute |
 | `just backfill <dag> <from> <to>` | Load past intervals, for example of `ry09_weather_enrichment` |
@@ -70,4 +129,5 @@ Then open Airflow at <http://localhost:8080>. The user is `admin`; the password 
 | `infra` | Configuration of the services |
 | `spikes` | Proofs of the risky integrations, with results |
 | `docs/adr` | Why things are the way they are |
-| `docs/runbooks` | What to do when something breaks |
+| `docs/runbooks` | What to do when [a mail has arrived](docs/runbooks/alarms.md), [something is away](docs/runbooks/outages.md) or [the stack does not start](docs/runbooks/local-stack.md) |
+| `docs/performance.md` | How long everything takes, and how much memory |

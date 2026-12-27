@@ -10,7 +10,7 @@ import pytest
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.sdk import DAG, Asset, AssetAll
 
-from railyard_airflow import assets
+from railyard_airflow import assets, settings
 
 DAGS_DIR = Path(__file__).parents[2] / "dags"
 DAG_FILES = sorted(DAGS_DIR.glob("ry*.py"))
@@ -49,6 +49,20 @@ def test_parse_time(path, dagbag):
         exec(source, {"__name__": path.stem, "__file__": str(path)})  # noqa: S102
         timings.append(time.perf_counter() - started)
     assert min(timings) < PARSE_BUDGET_S
+
+
+def test_a_service_that_restarts_costs_no_run(dagbag):
+    """In e2e/chaos, 15 seconds without a database were enough to lose a run that tried twice."""
+    pauses = [settings.DEFAULT_ARGS["retry_delay"] * 2**n for n in range(4)]
+    assert settings.DEFAULT_ARGS["retry_exponential_backoff"] is True
+    assert sum(pauses, timedelta()) >= timedelta(minutes=2)
+    impatient = {
+        f"{dag_id}.{task.task_id}": task.retries
+        for dag_id, dag in dagbag.dags.items()
+        for task in dag.tasks
+        if task.retries < 3 and dag_id != "ry01_signal_check"
+    }
+    assert impatient == {}
 
 
 def test_asset_graph(dagbag):

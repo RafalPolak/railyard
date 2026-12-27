@@ -16,9 +16,8 @@ SPARK: dict[str, Any] = {
     "image_name": "spark-jobs",
     "pool": "spark_jobs",
     "mem_limit": "3g",
-    "retries": 2,
+    "retries": 3,
     "retry_delay": timedelta(seconds=30),
-    "retry_exponential_backoff": True,
     "execution_timeout": timedelta(minutes=20),
 }
 

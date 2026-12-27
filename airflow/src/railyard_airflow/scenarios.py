@@ -43,6 +43,14 @@ def params() -> dict[str, Param]:
             title="Faults",
             description="How often partners send broken, late or duplicate data.",
         ),
+        "volume": Param(
+            1,
+            type="integer",
+            minimum=1,
+            maximum=20,
+            title="Volume",
+            description="Times the usual number of wagons, for load tests.",
+        ),
         "targets": Param(
             TARGETS,
             type="array",
@@ -70,6 +78,7 @@ def build_order(values: Mapping[str, Any], run_id: str) -> dict[str, Any]:
         "days": values["days"],
         "seed": values["seed"],
         "targets": values["targets"],
+        "volume": values["volume"],
     }
     if values["fault_profile"] != FROM_SCENARIO:
         order["fault_profile"] = values["fault_profile"]

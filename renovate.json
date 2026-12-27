@@ -1,0 +1,39 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Proposes new versions as pull requests. Everything is pinned, so nothing changes by itself.",
+  "extends": ["config:recommended", "docker:pinDigests", "helpers:pinGitHubActionDigests"],
+  "schedule": ["before 6am on monday"],
+  "timezone": "Europe/Warsaw",
+  "vulnerabilityAlerts": { "schedule": ["at any time"] },
+  "packageRules": [
+    {
+      "description": "One tested set (ADR-0003): Iceberg has to exist for the Spark version, and Kafka and Jackson are what Spark expects",
+      "groupName": "Spark set",
+      "matchPackageNames": [
+        "spark",
+        "org.apache.spark:*",
+        "org.apache.iceberg:*",
+        "io.github.embeddedkafka:*",
+        "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml"
+      ]
+    },
+    {
+      "description": "Providers follow Airflow's constraints",
+      "groupName": "Airflow",
+      "matchPackageNames": ["apache/airflow", "apache-airflow*"]
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Tools whose version is an argument somewhere",
+      "managerFilePatterns": ["/^\\.github/workflows/.*\\.yml$/", "/^airflow/tests/mutate\\.sh$/"],
+      "matchStrings": [
+        "(?<depName>pre-commit|diff-cover|mutmut)==(?<currentValue>[0-9.]+)",
+        "JUST_VERSION: (?<currentValue>[0-9.]+)"
+      ],
+      "depNameTemplate": "{{#if depName}}{{{depName}}}{{else}}rust-just{{/if}}",
+      "datasourceTemplate": "pypi"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 # Build context: jvm/ingest-cli/build/install/ingest-cli, made by `gradle :ingest-cli:installDist`.
-FROM eclipse-temurin:21.0.13.1_2-jre-noble
+FROM eclipse-temurin:21.0.13.1_2-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7
 
 COPY lib /app/lib
 

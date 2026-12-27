@@ -42,8 +42,9 @@ SILVER: dict[str, Asset] = {
     }.items()
 }
 
-#: Somebody has changed the past (ry16). Its events say which ``domain`` and which days. Not one of
-#: the assets above: these also say how fresh the data is, and old days are not fresh data.
+#: Somebody has changed the past (ry16, or ry11 after a late timetable). Its events say which
+#: ``domain`` and which days. Not one of the assets above: these also say how fresh the data is, and
+#: old days are not fresh data.
 REPROCESSED = Asset(name="silver.reprocessed", uri="s3://railyard-lake/warehouse/silver")
 
 #: Audited results. Their events carry ``affected_dates`` too.

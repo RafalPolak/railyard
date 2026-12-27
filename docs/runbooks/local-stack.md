@@ -1,5 +1,8 @@
 # Runbook: local stack
 
+For everything that has to do with starting and stopping. [A mail has arrived](alarms.md) and [something is away](outages.md)
+have pages of their own.
+
 ## Where things are
 
 | What | Address | Login |
@@ -48,7 +51,10 @@ Ports listen on 127.0.0.1 only. Change them in `.env`.
 | An alarm of `ry15` every twelve hours | It is still true. Repair the cause, or correct the expectation in `airflow/dags/config/slos.yaml`. After a simulated scenario nothing new arrives, so the data gets old: pause `ry15` if that bothers you |
 | `run "just init" again` | A new version needs new passwords. `just init` adds them and leaves the others alone |
 | A job fails with exit code 137 | The container ran out of memory: raise `mem_limit` in `task_groups/ingest.py`, or give WSL more memory |
-| `lake-check` fails on a stack you have played with | It expects only the golden scenario for its days. `just reset` (**deletes all data**), `just up`, `just e2e` |
+| `lake-check` fails on a stack you have played with | It expects only the golden scenario for its days. `just scenario` and `just chaos` bring their own stack. For `just e2e`: `just reset` (**deletes all data**), `just up` |
+| `just scenario`, `chaos` or `volume` has failed | Its stack is still there: `docker compose -p railyard-<name> logs <service>`. The next attempt starts with an empty one. To remove it: `docker compose -p railyard-<name> down --volumes` |
+| `just scan` is red, and nobody has changed anything | Somebody has found a hole in something we use. If there is a new version, take it. If it cannot hurt us, write down why in `.trivyignore.yaml`, with a date |
+| `just scan` cannot download its database | See *Antivirus HTTPS scanning* below |
 | `theGoldenScenarioIsStillTheSame` fails | The simulator's output changed. If you meant it: `just golden`, and commit the new checksums |
 | Gradle: `Timeout waiting to lock journal cache` | Another Gradle container is still running. Wait for it, or find it with `docker ps` |
 | SFTP `Server 'sftp' not found in known_hosts` | The `sftp` container has not published its host key yet. Run `docker compose up -d --wait` |
@@ -63,6 +69,7 @@ switching certificate verification off.
 |---|---|---|
 | Rancher Desktop | Its Kubernetes check on `127.0.0.1:6443` fails, and after 5 minutes it shuts Docker down | Exclude `127.0.0.1` from the scanning, or switch Kubernetes off in Rancher Desktop. Railyard does not need it |
 | Image builds, Gradle in a container | Downloads fail unless they are already cached | Exclude the package hosts, or turn HTTPS scanning off in the antivirus |
+| `just scan` | The list of known holes cannot be downloaded | Export the certificate of the antivirus as a PEM file, and set `TOOLS_CA_FILE=C:/path/to/it.pem` in `.env` |
 | `uv` on Windows | `UnknownIssuer` | `uv --system-certs` |
 | Git on Windows | `unable to get local issuer certificate` | `git config --global http.sslBackend schannel` |
 

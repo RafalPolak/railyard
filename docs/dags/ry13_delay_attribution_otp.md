@@ -9,7 +9,7 @@ affected_dates ─┬→ otp:         compute_train_otp → audit_otp ───�
 ```
 
 Runs when both `silver.train_running` and `silver.delay_reports` have changed, or when somebody has worked out the past again
-(`ry16`). A correction of an old report alone waits for
+(`ry16`, or `ry11` after a late timetable). A correction of an old report alone waits for
 the next message about a train, which is a matter of minutes as long as trains are running.
 
 | Step | Worth knowing |

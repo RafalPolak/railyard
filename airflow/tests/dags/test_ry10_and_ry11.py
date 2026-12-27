@@ -1,11 +1,12 @@
 """ry10 and ry11: whole DAGs with played containers and a real Postgres."""
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pendulum
 import pytest
 
-from railyard_airflow import fleet, running
+from railyard_airflow import assets, fleet, running
 
 FLEET = "ry10_wagon_fleet_scd2"
 RUNNING = "ry11_train_running_stream"
@@ -122,10 +123,11 @@ def test_consignments_have_their_own_watermark(run_fleet, containers, watermarks
 def test_messages_become_passings_and_the_offsets_are_kept(run_dag, containers, watermarks, mails):
     containers.reports = {
         "train-running-stream": {"watermark": OFFSETS},
-        "train-running-silver": {"anomalies": [ANOMALY]},
+        "train-running-silver": {"anomalies": [ANOMALY], "replanned": []},
     }
     state, tasks = run_dag(RUNNING)
-    assert (state, set(tasks.values())) == ("success", {"success"})
+    assert (state, tasks.pop("announce_late_timetable")) == ("success", "skipped")
+    assert set(tasks.values()) == {"success"}
     stream, silver, audit = (params for _, params in containers.runs)
     assert stream == {
         "topic": "train-running.v1",
@@ -141,6 +143,21 @@ def test_messages_become_passings_and_the_offsets_are_kept(run_dag, containers, 
     _, tasks = run_dag(RUNNING)
     assert tasks["notify"] == "skipped"
     assert mails.call_count == 1
+
+
+def test_a_timetable_that_comes_late_changes_the_past(run_dag, containers, watermarks, dagbag):
+    """Nothing else would start ry13 before the next delay reports, a day later."""
+    containers.reports = {
+        "train-running-stream": {"watermark": OFFSETS, "affected_dates": []},
+        "train-running-silver": {"anomalies": [], "replanned": ["2026-03-27"]},
+    }
+    state, tasks = run_dag(RUNNING)
+    assert (state, tasks["announce_late_timetable"]) == ("success", "success")
+    announce = dagbag.dags[RUNNING].get_task("announce_late_timetable")
+    assert announce.outlets == [assets.REPROCESSED]
+    event = SimpleNamespace(extra=None)
+    announce.python_callable(["2026-03-27"], outlet_events={assets.REPROCESSED: event})
+    assert event.extra == {"domain": "train_running", "affected_dates": ["2026-03-27"]}
 
 
 def test_without_new_messages_nothing_else_runs(run_dag, containers, watermarks):

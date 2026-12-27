@@ -75,8 +75,11 @@ public final class Main {
         @Option(names = "--targets", split = ",", description = "Default: all of ${COMPLETION-CANDIDATES}")
         private Set<Target> targets;
 
+        @Option(names = "--volume", defaultValue = "1", description = "Times the usual number of wagons. Up to 20")
+        private int volume;
+
         private DispatchRequest from(LocalDate start) {
-            return new DispatchRequest(scenario, start, days, seed, faults, targets);
+            return new DispatchRequest(scenario, start, days, seed, faults, targets, volume);
         }
     }
 

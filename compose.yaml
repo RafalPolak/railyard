@@ -5,9 +5,14 @@
 # The project name is fixed because job containers join the network by name (railyard_jobs).
 name: railyard
 
+# For every service: no program in it can get more rights than it was started with.
+x-locked: &locked ["no-new-privileges:true"]
+
 x-airflow: &airflow
   image: railyard/airflow:dev
   restart: unless-stopped
+  security_opt: *locked
+  cap_drop: [ALL]
   environment: &airflow-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__PARALLELISM: 16
@@ -71,7 +76,8 @@ x-airflow: &airflow
 services:
   # --- Airflow ---------------------------------------------------------------
   airflow-postgres:
-    image: postgres:17.12-alpine
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    security_opt: *locked
     restart: unless-stopped
     environment:
       POSTGRES_USER: airflow
@@ -171,7 +177,8 @@ services:
       start_interval: 10s
 
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:3.4
+    image: tecnativa/docker-socket-proxy:3.4@sha256:c515059ceacd2c91caae8c89476d2bdd16d5380cd87fd408dabc11a1ba106c78
+    security_opt: *locked
     restart: unless-stopped
     environment:
       CONTAINERS: 1
@@ -189,7 +196,8 @@ services:
 
   # --- Platform stores -------------------------------------------------------
   warehouse-postgres:
-    image: postgres:17.12-alpine
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    security_opt: *locked
     restart: unless-stopped
     environment:
       POSTGRES_USER: warehouse
@@ -203,7 +211,8 @@ services:
     healthcheck: *pg-health
 
   db-migrate:
-    image: flyway/flyway:13.15-alpine
+    image: flyway/flyway:13.15-alpine@sha256:599eed0aef99257a16197d83c124af7598f1ccc5a49707b837c3cad1d58c2cd9
+    security_opt: *locked
     command: ["migrate"]
     environment:
       FLYWAY_URL: jdbc:postgresql://warehouse-postgres:5432/warehouse
@@ -218,7 +227,8 @@ services:
       warehouse-postgres: { condition: service_healthy }
 
   seaweedfs:
-    image: chrislusf/seaweedfs:4.59
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    security_opt: *locked
     restart: unless-stopped
     command:
       - mini
@@ -245,6 +255,7 @@ services:
   ftp:
     # The publisher only ships a moving tag, so the digest is the pin.
     image: delfer/alpine-ftp-server@sha256:b27013e7436cea343826ba7edb77aa3a8b2d22df14e366b82d10a3b0b5ecc880
+    security_opt: *locked
     restart: unless-stopped
     environment:
       USERS: >-
@@ -265,6 +276,7 @@ services:
 
   sftp:
     image: atmoz/sftp@sha256:cf3fbb95fb4577657af5962164a3dc020df68d56ad416014f5b9fafdec62dbb3
+    security_opt: *locked
     restart: unless-stopped
     entrypoint: ["sh", "/railyard/entrypoint.sh"]
     command:
@@ -288,6 +300,8 @@ services:
   # Produces every feed. Waits for orders from ry03_scenario_dispatcher, or: just sim --scenario=storm
   simulator:
     image: railyard/simulator:dev
+    security_opt: *locked
+    cap_drop: [ALL]
     build: { context: jvm/simulator/build/install/simulator }
     restart: unless-stopped
     mem_limit: 1g
@@ -324,7 +338,8 @@ services:
       start_interval: 1s
 
   legacy-tms-postgres:
-    image: postgres:17.12-alpine
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    security_opt: *locked
     restart: unless-stopped
     environment:
       POSTGRES_USER: tms
@@ -338,7 +353,8 @@ services:
     healthcheck: *pg-health
 
   wiremock:
-    image: wiremock/wiremock:3.13.3-1-alpine
+    image: wiremock/wiremock:3.13.3-1-alpine@sha256:4bba8a13dcdbd2e822f204fc3920527655db766e43758f91e5a65a2dbe5fbea2
+    security_opt: *locked
     restart: unless-stopped
     command: ["--disable-gzip"]
     volumes: ["./infra/wiremock/mappings:/home/wiremock/mappings:ro"]
@@ -352,7 +368,8 @@ services:
       start_interval: 1s
 
   kafka:
-    image: apache/kafka:4.4.0
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    security_opt: *locked
     profiles: [streaming]
     restart: unless-stopped
     environment:
@@ -380,7 +397,8 @@ services:
       start_interval: 3s
 
   kafka-init:
-    image: apache/kafka:4.4.0
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    security_opt: *locked
     profiles: [streaming]
     entrypoint: ["sh", "-c"]
     command:
@@ -395,7 +413,8 @@ services:
 
   # --- Alerts ----------------------------------------------------------------
   mailpit:
-    image: axllent/mailpit:v1.35.1
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    security_opt: *locked
     restart: unless-stopped
     networks: [platform]
     healthcheck:
@@ -408,7 +427,8 @@ services:
 
   # --- Dashboards (profile observability) -----------------------------------
   prometheus:
-    image: prom/prometheus:v3.17.0
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    security_opt: *locked
     profiles: [observability]
     restart: unless-stopped
     command:
@@ -429,7 +449,8 @@ services:
       start_interval: 1s
 
   grafana:
-    image: grafana/grafana:13.4.1
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    security_opt: *locked
     profiles: [observability]
     restart: unless-stopped
     environment:
@@ -457,7 +478,8 @@ services:
 
   # --- Lineage (profile lineage): which job made which table from what -------
   marquez-db:
-    image: postgres:17.12-alpine
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    security_opt: *locked
     profiles: [lineage]
     restart: unless-stopped
     environment:
@@ -470,7 +492,8 @@ services:
     healthcheck: *pg-health
 
   marquez:
-    image: marquezproject/marquez:0.51.1
+    image: marquezproject/marquez:0.51.1@sha256:0721c976cff17d8b14f7949d85d6dac9c7ea37cb9fe857caa19833730fcb1a50
+    security_opt: *locked
     profiles: [lineage]
     restart: unless-stopped
     environment:
@@ -489,7 +512,8 @@ services:
       start_interval: 2s
 
   marquez-web:
-    image: marquezproject/marquez-web:0.51.1
+    image: marquezproject/marquez-web:0.51.1@sha256:7312112ca0e611b0a37b00d3da6a677485ae4a97622b23d3ae24d849a927868b
+    security_opt: *locked
     profiles: [lineage]
     restart: unless-stopped
     environment:
@@ -507,12 +531,14 @@ services:
       start_period: 60s
       start_interval: 1s
 
-  # --- End-to-end tests (just e2e) ------------------------------------------
-  e2e:
+  # --- End-to-end tests (just e2e, just scenario) ---------------------------
+  e2e: &e2e
     image: railyard/airflow:test
+    security_opt: *locked
     profiles: [e2e]
-    entrypoint: ["/entrypoint", "python", "-m", "pytest", "-p", "no:cacheprovider", "/e2e"]
-    environment:
+    entrypoint: ["/entrypoint", "python", "-m", "pytest", "-p", "no:cacheprovider"]
+    command: ["/e2e/golden"]
+    environment: &e2e-env
       AIRFLOW_URL: http://airflow-apiserver:8080
       AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?}
       WAREHOUSE_DSN: postgresql://warehouse:${WAREHOUSE_PASSWORD:?}@warehouse-postgres:5432/warehouse
@@ -537,11 +563,23 @@ services:
       - sftp-known-hosts:/known-hosts:ro
     networks: [platform, sources]
 
+  # Kills services and measures containers (just scenario chaos, just scenario volume). That takes the Docker API.
+  chaos:
+    <<: *e2e
+    environment:
+      <<: *e2e-env
+      DOCKER_HOST: tcp://docker-socket-proxy:2375
+      PROJECT: ${COMPOSE_PROJECT_NAME:-railyard}
+      VOLUME: ${VOLUME:-10}
+    networks: [platform, sources, docker-api]
+
   # The second half of `just e2e`: compares the lake with the ground truth.
   lake-check:
     image: railyard/spark-jobs:dev
+    security_opt: *locked
     profiles: [e2e]
     entrypoint: ["bash", "/e2e/lake_check.sh"]
+    command: ["dst_weekend"]
     environment:
       LAKE_CATALOG_URI: jdbc:postgresql://warehouse-postgres:5432/iceberg_catalog
       LAKE_CATALOG_USER: iceberg

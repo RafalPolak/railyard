@@ -1,4 +1,4 @@
-// Compares silver and gold tables with what the simulator says really happened in the golden scenario.
+// Compares silver and gold tables with what the simulator says really happened in a scenario (SCENARIO).
 // Needs a lake that contains no other scenario for the same days: `just reset` gives you an empty one.
 import java.time.{Duration, Instant}
 import io.railyard.spark.{Landing, LakeConfig}
@@ -9,8 +9,13 @@ object Check {
   private val lake = LakeConfig.fromEnv(sys.env).fold(problem => sys.error(problem), identity)
   lake.sparkConf.filterNot(_._1 == "spark.sql.extensions").foreach { case (key, value) => spark.conf.set(key, value) }
 
+  private val scenario = sys.env("SCENARIO")
+  /** Whether partners made far more mistakes than usual. More reports are lost then, and the figures are less exact. */
+  private val harsh = sys.env("DAMAGE") == "harsh"
+  private val slack = if (harsh) 3 else 1
+
   private def truth(name: String): Seq[Map[String, String]] = {
-    val stream = Landing.s3(lake).open(s"s3://railyard-truth/dst_weekend/$name.csv")
+    val stream = Landing.s3(lake).open(s"s3://railyard-truth/$scenario/$name.csv")
     val lines = try scala.io.Source.fromInputStream(stream, "UTF-8").getLines().toVector finally stream.close()
     val header = lines.head.split(",", -1)
     lines.tail.map(line => header.zip(line.split(",", -1)).toMap)
@@ -39,7 +44,7 @@ object Check {
     Seq(
       check("no wagon event is invented", invented),
       check("no wagon event is missing without an injected fault", missing.filterNot(spoiled)),
-      check("silver has at least 99 % of the wagon events", if (missing.size < days.size / 100) Nil else Seq(missing.size))
+      check(s"silver has at least ${100 - slack} % of the wagon events", if (missing.size < days.size * slack / 100) Nil else Seq(missing.size))
     )
   }
 
@@ -81,7 +86,7 @@ object Check {
       (row("wagon_no"), row("type_code"), row("payload_t").toDouble, row("keeper_code"), row("status"))
     }.toSet
     val found = spark.table("lake.silver.dim_wagon").where("is_current AND NOT is_deleted")
-      .select("wagon_no", "type_code", "payload_t", "keeper_code", "maintenance_status")
+      .selectExpr("wagon_no", "nvl(type_code, '?')", "nvl(payload_t, 0)", "nvl(keeper_code, '?')", "nvl(maintenance_status, '?')")
       .as[(String, String, Double, String, String)].collect().toSet
     println(s"fleet: ${found.size} wagons in silver, ${real.size} in truth")
     Seq(check("every wagon is what it is, and nobody else is there", (real diff found) ++ (found diff real)))
@@ -121,9 +126,9 @@ object Check {
       val hours = left.map(stay => Duration.between(stay._2, stay._3.get).toSeconds / 3600.0).sorted
       println(f"yard $yard on $day: $in%4d in ($arrived%4d), $out%4d out (${left.size}%4d), $stock%4d there ($stayed%4d), median ${median.getOrElse(0.0)}%.2f h")
       Seq(
-        off(in.toDouble, arrived.toDouble, 3 + arrived * 0.03), off(out.toDouble, left.size.toDouble, 3 + left.size * 0.03),
-        off(stock.toDouble, stayed.toDouble, 3 + stayed * 0.05),
-        hours.nonEmpty && median.forall(off(_, hours(hours.size / 2), 0.3))
+        off(in.toDouble, arrived.toDouble, 3 + arrived * 0.03 * slack), off(out.toDouble, left.size.toDouble, 3 + left.size * 0.03 * slack),
+        off(stock.toDouble, stayed.toDouble, 3 + stayed * 0.05 * slack),
+        hours.nonEmpty && median.forall(off(_, hours(hours.size / 2), 0.3 * slack))
       ).zip(Seq("in", "out", "stock", "median")).collect { case (true, what) => s"$what at yard $yard on $day" }
     }
     Seq(
@@ -155,8 +160,11 @@ object Check {
       val delay = along.map(_("delay_s").toLong)
       along.zip(delay.zip(0L +: delay)).map { case (row, (now, before)) => (train, row("location_id").toInt) -> math.max(now - before, 0L) }
     }.groupMapReduce(_._1)(_._2)(_ + _)
-    val incidents = truth("delay_incidents").filter(row => row("seconds").toInt >= 180 && gained.contains((row("train_uid"), row("location_id").toInt)))
+    // Where a train has caught up more than it lost, there is no delay to explain.
+    val incidents = truth("delay_incidents").filter(row => row("seconds").toInt >= 180 && gained.getOrElse((row("train_uid"), row("location_id").toInt), 0L) > 0)
     val (waited, own) = incidents.partition(_("culprit_train_uid").nonEmpty)
+    def seconds(rows: Seq[Map[String, String]]) = rows.groupMapReduce(row => (row("train_uid"), row("location_id").toInt))(_("seconds").toDouble)(_ + _)
+    val (ownSeconds, waitedSeconds) = (seconds(own), seconds(waited))
     val rows = spark.table("lake.gold.delay_cause").where($"service_date".isin(days: _*))
     // Two causes at one place share what was lost there, so compare by place
     val real = own.map(row => (row("train_uid"), row("location_id").toInt)).toSet
@@ -167,13 +175,23 @@ object Check {
     println(f"causes: ${found.values.sum / 60}%.0f minutes explained, ${(culprits & realCulprits).size} of ${realCulprits.size} late connections traced")
     Seq(
       check("every delay is explained where it happened", (real diff found.keySet) ++ (found.keySet diff real)),
-      check("to the minute", real.intersect(found.keySet).filter(place => off(found(place), gained(place).toDouble, 60))),
+      // If a train has also waited there for another one, only a part of the lost time is its own.
+      check("to the minute", real.intersect(found.keySet).filter { place =>
+        off(found(place), gained(place) * ownSeconds(place) / (ownSeconds(place) + waitedSeconds.getOrElse(place, 0.0)), 60)
+      }),
       check("waiting trains waited for the right train", if ((culprits & realCulprits).size >= realCulprits.size * 0.8) Nil else realCulprits diff culprits)
     )
   }
 
-  /** What we said on Saturday morning, and what happened. */
-  def forecasts(): Seq[Boolean] = {
+  /** Only one scenario has it: the train describer has changed its messages on the way. */
+  def drift(): Seq[Boolean] = {
+    val versions = spark.table("lake.bronze.train_running").select("_schema_version").distinct().as[String].collect().toSet
+    val expected = if (scenario == "schema_drift") Set("1", "2") else Set("1")
+    Seq(check(s"messages came in version ${expected.mkString(" and ")}", (versions diff expected) ++ (expected diff versions)))
+  }
+
+  /** What we said on Saturday morning, and what happened. Only the golden suite asks for forecasts. */
+  def forecasts(): Seq[Boolean] = if (sys.env("FORECASTS") != "yes") Nil else {
     val at = Instant.parse("2026-03-28T10:00:00Z")
     val said = spark.table("lake.gold.wagon_eta").where($"as_of" === java.sql.Timestamp.from(at) && $"eta_ts".isNotNull)
       .select("wagon_no", "eta_ts").as[(String, Instant)].collect().toMap
@@ -191,6 +209,6 @@ object Check {
 }
 
 val passed = (Check.wagons() ++ Check.trains() ++ Check.delays() ++ Check.running() ++ Check.fleet() ++
-  Check.yards() ++ Check.punctuality() ++ Check.causes() ++ Check.consignments() ++ Check.forecasts()).forall(identity)
+  Check.yards() ++ Check.punctuality() ++ Check.causes() ++ Check.consignments() ++ Check.drift() ++ Check.forecasts()).forall(identity)
 println(if (passed) "\nLAKE CHECK PASSED" else "\nLAKE CHECK FAILED")
 System.exit(if (passed) 0 else 1)

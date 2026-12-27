@@ -56,14 +56,14 @@
 
 ### Success criteria (measurable)
 
-| # | Criterion | How it is verified |
-|---|---|---|
-| S1 | `just up` reaches all-healthy in < 5 min. The core profile uses ≤ 8 GB RAM | CI e2e job, `docker stats` snapshot |
-| S2 | All 18 DAGs pass the integrity rules (§8.5) and parse in < 200 ms each | `tests/dags/test_integrity.py` |
-| S3 | ≥ 95 % line + branch coverage for **each** module | CI gates (§11.3) |
-| S4 | A 3-day golden scenario runs landing → gold, and the marts match simulator ground truth within tolerance | `e2e/` suite |
-| S5 | Every task is idempotent: re-running the same interval gives identical table state | Idempotency test per job (§10.1) |
-| S6 | Injected faults are handled correctly: quarantine, retry, skip or alert, as §10.4 specifies | Chaos scenario in nightly CI |
+| # | Criterion | How it is verified | Result *(Phase 6)* |
+|---|---|---|---|
+| S1 | `just up` reaches all-healthy in < 5 min. The core profile uses ≤ 8 GB RAM | `just volume` measures the memory of all services | 40 to 89 seconds once the images are there. 3.1 GB with Kafka and work to do, see [performance](performance.md) |
+| S2 | All 18 DAGs pass the integrity rules (§8.5) and parse in < 200 ms each | `tests/dags/test_integrity.py` | Every commit |
+| S3 | ≥ 95 % line + branch coverage for **each** module | CI gates (§11.3) | 97 to 100 % |
+| S4 | A 3-day golden scenario runs landing → gold, and the marts match simulator ground truth within tolerance | `e2e/golden` | So do the storm, the partner outage and the schema drift (`e2e/scenarios`) |
+| S5 | Every task is idempotent: re-running the same interval gives identical table state | The test harness runs every Spark job twice (§10.1) | All 27 jobs |
+| S6 | Injected faults are handled correctly: quarantine, retry, skip or alert, as §10.4 specifies | `e2e/chaos`: the worst fault profile and seven outages | The lake matches the truth afterwards |
 
 ---
 
@@ -251,6 +251,7 @@ Versions are pinned where they are used: `compose.yaml`, `airflow/Dockerfile`, `
 | PostgreSQL | 17.12 | — |
 | Kafka | 4.4.0 (KRaft) | — |
 | Gradle | 9.9.4 | scoverage plugin 9.1 works; both JVM gates were seen failing on uncovered code |
+| PIT, mutmut, Trivy *(Phase 6)* | 1.31.1, 3.10.0, 0.77.0 | PIT works with JUnit 6 through its JUnit 5 plugin 1.2.3. mutmut does not run on Windows, so it runs in the test container |
 
 The Spark 3.5 fallback was not needed.
 
@@ -275,6 +276,8 @@ The Spark 3.5 fallback was not needed.
 | 0015 | Metrics by OpenTelemetry, lineage from the job contract, results straight from the warehouse *(Phase 4)* |
 | 0016 | The past is changed on branches, and a change can be taken back *(Phase 5)* |
 | 0017 | Forecasts read the lake as it was, and let wagons compete for trains *(Phase 5)* |
+| 0018 | An outage of a minute costs no run, and tests cause outages to prove it *(Phase 6)* |
+| 0019 | Everything is pinned, one scanner looks at the finished images *(Phase 6)* |
 
 ---
 
@@ -732,7 +735,7 @@ fetch_manifest ──► detect_changes (short_circuit: sha256 vs registry)
 
 **Purpose.** *(Phase 1: implemented.)* Drives the simulator for demos and E2E ("dispatch a scenario onto the network").
 **Schedule.** `None` (manual).
-**Params** (JSON-schema validated UI form): `scenario` ∈ {`normal_week`, `storm`, `partner_outage`, `schema_drift`, `dst_weekend`}, `start_date`, `days` (1–14), `seed`, `fault_profile`, `targets` (multi-select: registry, ftp_a, ftp_b, sftp, kafka; tms from Phase 3, weather from Phase 4).
+**Params** (JSON-schema validated UI form): `scenario` ∈ {`normal_week`, `storm`, `partner_outage`, `schema_drift`, `dst_weekend`}, `start_date`, `days` (1–14), `seed`, `fault_profile`, `targets` (multi-select: registry, ftp_a, ftp_b, sftp, kafka; tms from Phase 3, weather from Phase 4), `volume` (1–20 times the usual wagons, Phase 6).
 
 ```
 validate_params ──► post_scenario (HttpOperator → sim admin API) ──► wait_until_done (HttpSensor, reschedule) ──► report
@@ -994,7 +997,7 @@ pin_snapshots (Iceberg snapshot ids as of logical_date: schedule_effective, trai
 
 *(Phase 4)* A fifth question, `check_quality`, reads the last result of every data quality check. A question that cannot be answered is an alarm of its own. Freshness comes from the events of the assets, which tasks can read without the API; the API is only needed for runs that are stuck, with an account that can only read.
 
-**Config.** `config/slos.yaml`: freshness per asset with business-hours windows (`silver.train_running` < 30 min, `silver.delay_reports` by 06:00 UTC, timetables weekly), plus volume baselines.
+**Config.** `config/slos.yaml`: freshness per asset with business-hours windows (`silver.train_running` < 30 min, `silver.delay_reports` by 06:00 UTC, timetables weekly), and per partner *(Phase 6)*: a table stays fresh as long as one of two partners reports. Plus volume baselines.
 **Also.** Business-critical DAGs declare **Deadline Alerts**, e.g. ry18 must finish within 2 h of its scheduled time and ry13 within 90 min of being queued. The sentinel covers what Deadline Alerts cannot see: data that never arrived, so no run was ever created.
 **Patterns.** Data SLOs, which differ from pipeline success; robust anomaly detection (median/MAD over a same-weekday baseline); alert dedup with cooldown.
 
@@ -1066,7 +1069,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 - Landing is content-addressed. Output file names are deterministic.
 - Writes are MERGE on natural keys or dynamic overwrite of the interval's partitions, never a blind append (bronze is deduplicated on `(_file_sha256, _record_offset)`).
 - WAP branches are named after the run, so a retry replaces its own branch.
-- **Idempotency test:** every job runs twice in a test against the same input, and the resulting table data (row-level hash) must be identical.
+- **Idempotency test:** every job runs twice in a test against the same input, and the resulting table data must be identical. *(Phase 6)* The test harness does that by itself the first time a suite uses a job, and it compares all rows of all tables and unpublished drafts.
 
 ### 10.2 Late and out-of-order data policy
 
@@ -1109,8 +1112,8 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 
 - No secrets in git: `.env.example` only, `gitleaks` in pre-commit and CI.
 - DockerOperator talks to **docker-socket-proxy**, which allows only the API endpoints it needs. No container mounts the raw socket. Production replaces this with KubernetesPodOperator and namespaced RBAC.
-- Custom images run as non-root, with read-only root filesystems where possible and memory/CPU limits on job containers.
-- Images are pinned by digest in CI; Trivy image scanning; CycloneDX SBOMs for Gradle and Python; Renovate for updates.
+- All services run with `no-new-privileges`. Custom images and job containers run as non-root and without Linux capabilities, job containers with memory and process limits *(Phase 6)*. Root file systems stay writable, because Spark spills to disk.
+- All images are pinned by digest and all actions by commit; Trivy scans the finished images and writes a CycloneDX SBOM for each; Renovate proposes updates *(Phase 6, ADR-0019)*.
 - Airflow: SimpleAuthManager locally; FAB or OIDC (Keycloak) in production. Fernet key and JWT secret are generated by `just init`.
 - Network segmentation in Compose: a `sources` network (FTP, SFTP, Kafka, TMS) and a `platform` network. *(Phase 3)* Job containers join a network of their own, `jobs`, with the lake, the warehouse and the two sources they read directly. A job gets the password of a source only if it names the source.
 
@@ -1134,7 +1137,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 | **Contract** | Job result JSON schema; sources.yaml schema | Simulator output vs XSD / JSON Schema; parsers accept all `contracts/samples` | Job CLI contract (args, exit codes, result line) | every PR |
 | **Integration** | `dag.test()` with real containers for selected DAGs | — | Spark + Iceberg JDBC catalog + SeaweedFS (Testcontainers) | every PR |
 | **End-to-end** | `e2e/`: Compose stack → simulator `dst_weekend` scenario (seed 42) → drive DAGs via REST API v2 (backfill + asset cascade) → compare with ground truth. *(Phase 2)* `just e2e` drives the DAGs with pytest, then compares silver with the truth in a Spark shell (`lake-check`) | | | PR (short) / nightly (full) |
-| **Non-functional** | Idempotency (run twice), chaos (kill FTP mid-transfer, malformed files), performance (10× volume) | | | nightly |
+| **Non-functional** | Chaos: seven outages in the middle of the work, with the worst fault profile. Performance: ten times the wagons *(Phase 6)* | — | Idempotency: the harness runs every job twice and compares all tables *(Phase 6)* | nightly; idempotency every commit |
 
 ### 11.2 Key test suites
 
@@ -1167,7 +1170,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 - Entry points stay thin and testable. `main(args)` delegates to `Cli.run(args): Int`, which is tested through picocli `CommandLine.execute`. Spark `run` delegates to a pure `transform`.
 - DAG files hold no logic, so importing them covers them, and the task callables are tested in the library.
 - Gates are on **from Phase 0** and are never lowered (ratchet).
-- Coverage is not quality, so we add: **mutation testing** (PIT for `domain` and `parsers`, nightly, target ≥ 75 % mutation score; mutmut for `logic/`, advisory), property-based testing, and oracle testing.
+- Coverage is not quality, so we add: **mutation testing** (PIT for `domain` and `parsers`, mutmut for `logic/`, nightly, at least 75 % for each), property-based testing, and oracle testing. *(Phase 6)* The first run showed that nobody checked the statistics behind the volume alarm; now 97 % of the changes to `logic/` are noticed.
 
 ### 11.4 Test data
 
@@ -1276,7 +1279,9 @@ railyard/
 | `live --speed=60` | Play a scenario that starts today |
 | `golden` | Accept a changed simulator output |
 | `trigger dag=…` | Trigger a DAG through the REST API |
-| `e2e` | Full end-to-end suite |
+| `e2e` / `e2e-all` | Golden scenario against the running stack |
+| `scenario <name>` / `chaos` / `volume` | Other scenarios, outages and ten times the wagons, each on a stack of its own *(Phase 6)* |
+| `mutation` / `scan` | Mutation tests / known holes in the images and their SBOMs *(Phase 6)* |
 | `logs svc=…` | Tail service logs |
 
 ### 14.2 Conventions
@@ -1291,13 +1296,11 @@ railyard/
 flowchart LR
     lint["lint: ruff, mypy, spotless, scalafmt, hadolint, compose config -q"] --> py["test-python + 95% gate"]
     lint --> jvm["test-jvm (Gradle check) + JaCoCo/scoverage 95% gates"]
-    py --> img["build images + Trivy + SBOM"]
-    jvm --> img
-    img --> e2e["e2e: compose ci, dst_weekend scenario, assertions"]
-    e2e --> rep["publish reports and artifacts"]
+    py --> e2e["e2e: build images, compose ci, dst_weekend scenario, assertions"]
+    jvm --> e2e
 ```
 
-Nightly adds mutation tests, the 10× performance scenario, the chaos scenario and `pip-audit` / dependency audits. Images are tagged with the git SHA; releases use SemVer tags.
+Nightly *(Phase 6)* runs the scenarios, chaos and ten times the volume, each on a stack of its own, the golden scenario with dashboards and lineage, the mutation tests, and the security scan. The scan is not part of the pull request pipeline, because new findings appear without anybody having changed anything.
 
 ---
 
@@ -1313,7 +1316,7 @@ Vertical slices: every phase ends with something runnable and with all coverage 
 | **3 Enrichment & advanced sources** ✅ | M | WireMock mappings, TMS seed + change generator, Kafka streaming job. **ry09–ry11** | Backfill of ry09 over the scenario; SCD2 and streaming idempotency tests |
 | **4 Gold & quality** ✅ | L | WAP, DQ v2 (invariants), mart export, Grafana dashboards, OpenLineage + Marquez. **ry12, ry13, ry15** | Gold vs ground truth within tolerance; DQ scorecard live |
 | **5 Expert** ✅ | L | `planner` (CSA), **ry14, ry16, ry17, ry18**, custom timetable plugin | Reproducible ETA reruns; reprocess + rollback demo; outbound delivered idempotently |
-| **6 Hardening** | M | End-to-end runs of the scenarios `storm`, `partner_outage`, `schema_drift`; 10× performance run; chaos tests; mutation testing; security scans; runbooks; README walkthrough | All success criteria S1–S6 met |
+| **6 Hardening** ✅ | M | End-to-end runs of the scenarios `storm`, `partner_outage`, `schema_drift`; 10× performance run; chaos tests; mutation testing; security scans; runbooks; README walkthrough | All success criteria S1–S6 met |
 
 **Suggested implementation order within each phase:** contract → domain/pure logic (test-first) → job → DAG wiring → E2E assertion → docs.
 
@@ -1394,6 +1397,7 @@ All defaults were accepted on 2026-12-24.
 | | Custom Timetable plugin | ry18 |
 | | Notifiers, Deadline Alerts | ry01, ry15 |
 | Testing | Test pyramid, contract tests | §11 |
+| | Fault injection at the right moment (chaos) | `e2e/chaos` |
 | | Property-based and oracle testing | domain, planner |
 | | Golden datasets with ground truth | simulator + e2e |
 | | Mutation, idempotency, chaos tests | nightly |

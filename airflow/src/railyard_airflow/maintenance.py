@@ -22,7 +22,11 @@ def lake_tables() -> list[str]:
     """All tables of the lake, from the catalog itself, so that nobody has to keep a list."""
     from airflow.providers.postgres.hooks.postgres import PostgresHook
 
-    rows = PostgresHook(postgres_conn_id="lake_catalog").get_records(
+    catalog = PostgresHook(postgres_conn_id="lake_catalog")
+    # The first job that writes to the lake creates the catalog. On a new stack we can be earlier.
+    if catalog.get_first("SELECT to_regclass('iceberg_tables')") == (None,):
+        return []
+    rows = catalog.get_records(
         "SELECT table_namespace || '.' || table_name FROM iceberg_tables ORDER BY 1"
     )
     return [name for (name,) in rows]

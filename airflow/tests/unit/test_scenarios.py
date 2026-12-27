@@ -33,6 +33,7 @@ def test_the_form_offers_what_the_simulator_knows():
         ("days", 0),
         ("days", 15),
         ("seed", -1),
+        ("volume", 21),
         ("targets", []),
         ("targets", ["moon"]),
         ("targets", ["sftp", "sftp"]),
@@ -54,6 +55,7 @@ def test_the_order_repeats_the_form():
         "days": 3,
         "seed": 42,
         "targets": ["registry", "ftp_a", "ftp_b", "sftp", "kafka", "tms", "weather"],
+        "volume": 1,
     }
     assert scenarios.build_order(FORM | {"fault_profile": "none"}, "r")["fault_profile"] == "none"
 

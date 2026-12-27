@@ -18,7 +18,7 @@ class MaintenanceTest extends JobSuite {
       asOf = Instant.now().plus(Duration.ofDays(inDays)),
       params = new ObjectMapper().readTree(s"""{"table": "$Table", $params}""")
     )
-    MaintainTable.run(some.copy(args = args)).details(Table)
+    attempt(MaintainTable, some.copy(args = args)).details(Table)
   }
 
   private def hour(n: Int, old: Boolean = false): WeatherRow =

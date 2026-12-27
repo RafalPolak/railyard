@@ -4,7 +4,7 @@ import io
 import json
 import os
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -28,7 +28,16 @@ def dagbag():
     from airflow.dag_processing.dagbag import DagBag
 
     pools = json.loads((DAGS_DIR.parents[1] / "infra/airflow/pools.json").read_text())
-    return DagBag(dag_folder=DAGS_DIR, known_pools={"default_pool", *pools})
+    bag = DagBag(dag_folder=DAGS_DIR, known_pools={"default_pool", *pools})
+    # The pauses between attempts are the point of retries, but not of our tests.
+    no_pause = {"retry_delay": timedelta(0), "retry_exponential_backoff": 0}
+    for task in (task for dag in bag.dags.values() for task in dag.tasks):
+        for name, value in no_pause.items():
+            if task.is_mapped:
+                task.partial_kwargs[name] = value
+            else:
+                setattr(task, name, value)
+    return bag
 
 
 @pytest.fixture(scope="session")

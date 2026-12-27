@@ -104,7 +104,10 @@ object TrainRunningStream extends SparkJob {
     import spark.implicits._
     val topic = context.args.required("topic")
     val (topicId, ranges) = newMessages(context, topic)
-    if (ranges.forall(range => range.from == range.to)) throw new NoNewData(s"no new messages in $topic")
+    // Without messages there is still something to do if the timetable came after its trains. If we said that there is
+    // no news, silver would be skipped, and on a quiet topic these trains would never learn how late they were.
+    if (ranges.forall(range => range.from == range.to) && TrainRunningSilver.plannedMeanwhile(spark).isEmpty)
+      throw new NoNewData(s"no new messages in $topic")
 
     Lineage.reads("kafka", topic)
     val asOf = context.args.asOf
@@ -239,6 +242,7 @@ object TrainRunningStream extends SparkJob {
 /** Trains at timing points, planned against actual: `silver.train_running`.
   *
   * Parameter: `affected_dates`, from the job before. These days are worked out again from all their messages.
+  * So are days whose timetable came after the trains; `replanned` in the result names them.
   */
 object TrainRunningSilver extends SparkJob {
 
@@ -250,11 +254,11 @@ object TrainRunningSilver extends SparkJob {
   private val MostAnomalies = 20
 
   override def run(context: JobContext): JobResult = {
-    val schedule = Tables.ScheduleEffective.read(context.spark)
-    rebuild(
-      context,
-      (context.args.dates("affected_dates") ++ plannedMeanwhile(context.spark, schedule)).distinct.sorted
-    )
+    val replanned = plannedMeanwhile(context.spark).sorted
+    val result = rebuild(context, (context.args.dates("affected_dates") ++ replanned).distinct.sorted)
+    val days = JsonNodeFactory.instance.arrayNode()
+    replanned.foreach(day => days.add(day.toString))
+    result.copy(details = result.details + ("replanned" -> days))
   }
 
   /** Some days from all their messages. */
@@ -315,8 +319,9 @@ object TrainRunningSilver extends SparkJob {
   /** Days with trains that had no plan when we last looked, but have one now: the timetable came after the
     * train.
     */
-  private def plannedMeanwhile(spark: SparkSession, schedule: DataFrame): Seq[LocalDate] = {
+  private[jobs] def plannedMeanwhile(spark: SparkSession): Seq[LocalDate] = {
     import spark.implicits._
+    val schedule = Tables.ScheduleEffective.read(spark)
     Tables.TrainPassing
       .read(spark)
       .where($"planned_ts".isNull)

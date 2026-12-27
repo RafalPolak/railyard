@@ -8,6 +8,8 @@ stack := "docker compose --profile streaming"
 full := "docker compose --env-file .env --env-file infra/full.env --profile streaming --profile observability --profile lineage"
 every := "docker compose --profile streaming --profile observability --profile lineage --profile e2e"
 tools := "docker compose -f compose.tools.yaml"
+# Stacks for tests: no host ports, databases in memory, and a name of their own, so that yours is left alone
+lab := "docker compose -f compose.yaml -f compose.ci.yaml --profile streaming --profile e2e"
 
 # On Linux, files that tools write to the checkout should belong to you.
 export TOOLS_UID := if os() == "linux" { `id -u` } else { "50000" }
@@ -105,6 +107,40 @@ e2e: build-test
 e2e-all: build-test
     {{full}} run --rm e2e
     {{full}} run --rm lake-check
+
+# Would the tests notice if the rules were wrong? PIT for Java, mutmut for Python; 75 % of all changes have to be noticed
+mutation: build-test
+    {{tools}} run --rm mutmut
+    {{tools}} run --rm jvm gradle --console=plain :domain:pitest :parsers:pitest
+
+# Known holes in our images, and a list of all their parts (SBOM) in build/security
+scan: init build
+    {{tools}} run --rm trivy
+
+# Play a scenario on a fresh stack, judge the result, and throw the stack away: storm, partner_outage or schema_drift
+scenario name: init build build-test (_lab-up name)
+    {{lab}} -p railyard-{{name}} run --rm e2e /e2e/scenarios/test_{{name}}.py
+    {{lab}} -p railyard-{{name}} run --rm lake-check {{name}}
+    {{lab}} -p railyard-{{name}} down --volumes
+
+# Kill services in the middle of their work, on a fresh stack
+chaos: init build build-test (_lab-up "chaos")
+    {{lab}} -p railyard-chaos run --rm chaos /e2e/chaos
+    {{lab}} -p railyard-chaos run --rm lake-check chaos
+    {{lab}} -p railyard-chaos down --volumes
+
+# Ten times the wagons on a fresh stack: how long, and how much memory? Another factor: just volume 5
+volume $VOLUME="10": init build build-test (_lab-up "volume")
+    {{lab}} -p railyard-volume run --rm chaos /e2e/volume -s
+    {{lab}} -p railyard-volume run --rm lake-check volume
+    {{lab}} -p railyard-volume down --volumes
+
+# After a failure the stack stays, so that you can look at it. The next attempt starts with an empty one.
+_lab-up name: (_lab-down name)
+    {{lab}} -p railyard-{{name}} up -d --wait --scale e2e=0 --scale chaos=0 --scale lake-check=0
+
+_lab-down name:
+    {{lab}} -p railyard-{{name}} down --volumes
 
 # Lint and type-check
 lint: build-test

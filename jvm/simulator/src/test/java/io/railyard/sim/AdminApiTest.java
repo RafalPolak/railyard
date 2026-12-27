@@ -80,7 +80,7 @@ class AdminApiTest {
         assertThat(accepted.body.get("run_id").asText()).isEqualTo("one");
         assertThat(accepted.body.get("request")).hasToString("""
                 {"scenario":"storm","start_date":"2026-03-27","days":1,"seed":1,\
-                "fault_profile":"mild","targets":["ftp_a","kafka"]}""");
+                "fault_profile":"mild","targets":["ftp_a","kafka"],"volume":1}""");
         await("one", "RUNNING");
         assertThat(call("POST", "/runs", ORDER.formatted("two", 1))
                         .body

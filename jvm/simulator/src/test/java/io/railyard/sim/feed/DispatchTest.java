@@ -121,6 +121,10 @@ class DispatchTest {
                 .hasMessageContaining("fault_profile must be one of [harsh, mild, none]");
         assertThatThrownBy(() -> new DispatchRequest("storm", START, 0, 1, null, null))
                 .hasMessage("days must be between 1 and 14");
+        for (int volume : new int[] {0, 21}) {
+            assertThatThrownBy(() -> new DispatchRequest("storm", START, 1, 1, null, null, volume))
+                    .hasMessage("volume must be between 1 and 20");
+        }
     }
 
     @Test
@@ -128,5 +132,6 @@ class DispatchTest {
         DispatchRequest request = new DispatchRequest("storm", START, 1, 1, null, Set.of());
         assertThat(request.faultProfile()).isEqualTo("mild");
         assertThat(request.targets()).containsExactlyInAnyOrder(Target.values());
+        assertThat(request.volume()).isEqualTo(1);
     }
 }

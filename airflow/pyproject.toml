@@ -21,7 +21,7 @@ files = ["src"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["airflow.*", "confluent_kafka.*", "yaml.*"]
+module = ["airflow.*", "confluent_kafka.*", "docker.*", "yaml.*"]
 ignore_missing_imports = true
 follow_imports = "skip"
 
@@ -40,3 +40,14 @@ fail_under = 95
 show_missing = true
 skip_covered = true
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
+
+# Mutation tests: `just mutation`. Only the rules, because everything else needs Airflow and takes too long.
+[tool.mutmut]
+source_paths = ["src/railyard_airflow/logic"]
+pytest_add_cli_args_test_selection = [
+    "tests/unit/test_completeness.py",
+    "tests/unit/test_partners.py",
+    "tests/unit/test_retention.py",
+    "tests/unit/test_slo.py",
+]
+also_copy = ["dags", "src", "tests"]

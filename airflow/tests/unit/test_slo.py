@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from railyard_airflow import assets
-from railyard_airflow.logic import slo
+from railyard_airflow.logic import slo, sources
 
 NOW = datetime(2026, 3, 27, 10, 0, tzinfo=UTC)
 CONFIG = Path(__file__).parents[2] / "dags/config/slos.yaml"
@@ -16,14 +16,26 @@ SHARES = slo.Quarantine(days=7, at_least=20, warn=0.05, critical=0.2)
 
 def test_the_real_configuration():
     slos = slo.load(CONFIG)
-    assert {rule.asset for rule in slos.freshness} <= set(assets.ALL)
+    assert {rule.asset for rule in slos.freshness if rule.asset} <= set(assets.ALL)
+    # Nobody may go silent without being missed
+    configured = {source.name for source in sources.load(CONFIG.with_name("sources.yaml"))}
+    assert {rule.source for rule in slos.freshness if rule.source} == configured
     assert slos.repeat_page < slos.repeat_digest
 
 
-@pytest.mark.parametrize("rule", [{}, {"max_age": "PT1H", "daily_by": "06:00"}, {"max_agee": 1}])
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"asset": "a"},
+        {"asset": "a", "max_age": "PT1H", "daily_by": "06:00"},
+        {"asset": "a", "max_agee": 1},
+        {"max_age": "PT1H"},
+        {"asset": "a", "source": "s", "max_age": "PT1H"},
+    ],
+)
 def test_a_rule_without_a_clear_meaning_is_refused(rule):
     with pytest.raises(ValidationError):
-        slo.Freshness(asset="a", **rule)
+        slo.Freshness(**rule)
 
 
 def test_no_sql_in_the_configuration():
@@ -36,6 +48,11 @@ def test_no_sql_in_the_configuration():
     [
         (HOURLY, 0.5, "OK", "30 min old"),
         (HOURLY, 1.5, "WARN", "1 h 30 min old"),
+        # At the limit is still in time
+        (HOURLY, 1, "OK", "1 h 00 min old"),
+        (HOURLY, 2, "WARN", "2 h 00 min old"),
+        (HOURLY, 2.5, "CRITICAL", "2 h 30 min old"),
+        (HOURLY, 48, "CRITICAL", "2 days old"),
         (HOURLY, 72, "CRITICAL", "3 days old"),
         (HOURLY.model_copy(update={"critical": False}), 72, "WARN", "3 days old"),
         (HOURLY, None, "UNKNOWN", "never updated"),
@@ -47,8 +64,10 @@ def test_no_sql_in_the_configuration():
 )
 def test_freshness(rule, hours_ago, status, observed):
     latest = None if hours_ago is None else NOW - timedelta(hours=hours_ago)
-    finding = slo.freshness(rule, latest, NOW)
-    assert (finding.status, finding.observed) == (status, observed)
+    expected = "at most 1 h 00 min old" if rule.max_age else "every day by 06:00 UTC"
+    assert slo.freshness(rule, latest, NOW) == slo.Finding(
+        "freshness", "a", status, observed, expected
+    )
 
 
 def test_before_the_deadline_yesterday_counts():
@@ -56,7 +75,9 @@ def test_before_the_deadline_yesterday_counts():
     yesterday, before = early - timedelta(hours=20), early - timedelta(hours=48)
     assert slo.freshness(MORNING, yesterday, early).status == "OK"
     assert slo.freshness(MORNING, before, early).status == "CRITICAL"
-    assert slo.freshness(MORNING, before, early).expected == "every day by 06:00 UTC"
+    # From the minute of the deadline on, yesterday is not enough
+    deadline = NOW.replace(hour=6)
+    assert slo.freshness(MORNING, deadline - timedelta(days=1), deadline).status == "CRITICAL"
 
 
 def weeks(*values, today=date(2026, 3, 28)):
@@ -85,19 +106,57 @@ def test_volume(values, status):
     assert "Friday, 27 March" in finding.observed
 
 
-def test_volume_without_a_complete_day():
-    assert slo.volume("wagons", {date(2026, 3, 28): 5}, date(2026, 3, 28)).status == "UNKNOWN"
+@pytest.mark.parametrize(
+    ("before", "last", "status", "normal"),
+    [
+        # Median distance 2, times 1.4826. That is less than 5 % of 100, so 100 +- 3.5 * 5
+        ((100, 104, 96, 100), 82.5, "OK", "82 to 118"),
+        ((100, 104, 96, 100), 82, "WARN", "82 to 118"),
+        ((100, 104, 96, 100), 117.5, "OK", "82 to 118"),
+        # Median 105, median distance 15: 105 +- 3.5 * 22.239
+        ((100, 130, 70, 110), 28, "OK", "27 to 183"),
+        ((100, 130, 70, 110), 184, "WARN", "27 to 183"),
+        # Small numbers: at least 1 up or down, times 3.5. And never less than nothing
+        ((10, 10, 10, 10), 14, "WARN", "6 to 14"),
+        ((2, 2, 2, 2), 0, "OK", "0 to 6"),
+        # Only the last eight weeks count
+        ((500, 100, 100, 100, 100, 200, 200, 200, 200), 150, "OK", "0 to 409"),
+    ],
+)
+def test_what_is_normal(before, last, status, normal):
+    today = date(2026, 3, 28)
+    assert slo.volume("wagons", weeks(*before, last), today) == slo.Finding(
+        "volume", "wagons", status, f"{last:g} on Friday, 27 March", normal
+    )
+
+
+def test_volume_without_a_history():
+    today = date(2026, 3, 28)
+    nothing = slo.Finding("volume", "wagons", "UNKNOWN", "no complete day yet", "a normal day")
+    assert slo.volume("wagons", {today: 5}, today) == nothing
+    short = slo.volume("wagons", weeks(1, 2, 3), today)
+    assert (short.kind, short.subject) == ("volume", "wagons")
+    assert short.expected == "unknown, only 2 such days before"
 
 
 @pytest.mark.parametrize(
-    ("refused", "total", "status"), [(1, 100, "OK"), (6, 100, "WARN"), (21, 100, "CRITICAL")]
+    ("refused", "status", "observed"),
+    [
+        (5, "OK", "5.0% (5 of 100)"),
+        (6, "WARN", "6.0% (6 of 100)"),
+        (20, "WARN", "20.0% (20 of 100)"),
+        (21, "CRITICAL", "21.0% (21 of 100)"),
+    ],
 )
-def test_share(refused, total, status):
-    assert slo.share(SHARES, "files", refused, total).status == status
+def test_share(refused, status, observed):
+    assert slo.share(SHARES, "files", refused, 100) == slo.Finding(
+        "quarantine", "files", status, observed, "at most 5%"
+    )
 
 
 def test_a_few_files_say_nothing():
     assert slo.share(SHARES, "files", 19, 19) is None
+    assert slo.share(SHARES, "files", 20, 20).status == "CRITICAL"
 
 
 def finding(status, subject="a"):
@@ -126,4 +185,5 @@ def test_nobody_hears_the_same_thing_every_hour(status, told, page, digest):
 
 def test_a_question_without_an_answer_is_an_alarm():
     found = slo.unanswered({"runs": None, "freshness": [finding("OK")], "volume": []})
-    assert [(f["kind"], f["status"]) for f in found] == [("runs", "CRITICAL"), ("freshness", "OK")]
+    blind = slo.Finding("runs", "the runs check", "CRITICAL", "could not be done", "an answer")
+    assert found == [blind.as_dict(), finding("OK")]

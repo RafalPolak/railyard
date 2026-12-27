@@ -12,7 +12,7 @@ from railyard_airflow import assets, notifiers, sentinel, settings
 from railyard_airflow.logic import slo
 
 SLOS = slo.load(Path(__file__).parent / "config" / "slos.yaml")
-WATCHED = {rule.asset: assets.ALL[rule.asset] for rule in SLOS.freshness}
+WATCHED = {rule.asset: assets.ALL[rule.asset] for rule in SLOS.freshness if rule.asset}
 
 
 @dag(

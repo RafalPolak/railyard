@@ -119,9 +119,11 @@ def containers(s3):
     fake = Containers(s3)
     with (
         mock.patch.object(DockerOperator, "execute", autospec=True, side_effect=fake.execute),
+        mock.patch.object(DockerOperator, "cli", new_callable=mock.PropertyMock) as client,
         mock.patch("railyard_airflow.operators.job.job_environment", return_value={}),
         mock.patch("railyard_airflow.operators.job.source_environment", return_value={}),
     ):
+        client.return_value.containers.return_value = []
         yield fake
 
 

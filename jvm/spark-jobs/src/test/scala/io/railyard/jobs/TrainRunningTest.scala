@@ -66,7 +66,8 @@ class TrainRunningTest extends JobSuite with BeforeAndAfterAll {
   private def silverAt(time: Instant, dates: Seq[LocalDate]): JobResult = {
     val some = context()
     val params = s"""{"affected_dates": [${dates.map(date => s""""$date"""").mkString(", ")}]}"""
-    TrainRunningSilver.run(
+    attempt(
+      TrainRunningSilver,
       some.copy(args = some.args.copy(asOf = time, params = new ObjectMapper().readTree(params)))
     )
   }
@@ -116,7 +117,8 @@ class TrainRunningTest extends JobSuite with BeforeAndAfterAll {
       .option("subscribe", DeadLetters)
       .option("includeHeaders", "true")
       .load()
-    dead.count() shouldBe poison
+    // A repeated run sends its dead letters again. By their origin, everybody can tell.
+    dead.selectExpr("cast(headers[1].value as string)").distinct().count() shouldBe poison
     dead.selectExpr("cast(headers[0].value as string)").distinct().as[String].collect().toSeq shouldBe Seq(
       "not JSON"
     )
@@ -146,18 +148,30 @@ class TrainRunningTest extends JobSuite with BeforeAndAfterAll {
   test("trains can run before their timetable arrives, and sudden delays are reported when it does") {
     create("early", 1)
     send("early", Clean.messages)
-    load("early")._2.details("anomalies").size shouldBe 0
+    val (stream, early) = load("early")
+    early.details("anomalies").size shouldBe 0
+    early.details("replanned").size shouldBe 0
     passings.flatMap(_._4) shouldBe empty
+    val watermark = stream.details("watermark").toString
+    a[NoNewData] should be thrownBy load("early", Some(watermark))
 
     ingest(Clean, "timetables", Clean.of("timetables"))
+    // No new messages, but the DAG has to go on to silver
+    val quiet = runWith(
+      TrainRunningStream,
+      s"""{"topic": "early", "dead_letters": "$DeadLetters", "watermark": $watermark}"""
+    )
+    (quiet.rowsIn, quiet.affectedDates, quiet.details("watermark").toString) shouldBe ((0, Nil, watermark))
     val result = nextRun()
     result.affectedDates.map(_.toString) shouldBe Seq("2026-03-27", "2026-03-28", "2026-03-29")
     passings shouldBe truth
     result.details("anomalies").size should be > 0
+    result.details("replanned").toString shouldBe """["2026-03-27","2026-03-28","2026-03-29"]"""
 
     // Once is enough
     nextRun(result.affectedDates: _*).details("anomalies").size shouldBe 0
     nextRun().affectedDates shouldBe Nil
+    a[NoNewData] should be thrownBy load("early", Some(watermark))
   }
 
   // --- Messages -------------------------------------------------------------------------------

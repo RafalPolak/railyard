@@ -25,6 +25,8 @@ dependencies {
     implementation(libs.commons.net)
     implementation(libs.jsch)
     implementation(libs.kafka.clients)
+    runtimeOnly(libs.kafka.lz4)
+    runtimeOnly(libs.kafka.snappy)
     runtimeOnly(libs.postgresql)
     // The DDL of the legacy database is part of the contracts
     implementation(project(":contracts"))

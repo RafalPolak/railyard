@@ -130,6 +130,27 @@ def test_new_data_is_fresh(watch, run_dag, scores):
     assert scores()["freshness", "gold.yard_dwell"][0] == "OK"
 
 
+def test_a_silent_partner_is_missed_although_the_other_one_reports(watch, scores, mails, warehouse):
+    for source, hours in (("ftp_partner_a", 7), ("ftp_partner_b", 1)):
+        sha256 = f"{hours:064}"
+        warehouse(
+            "INSERT INTO ops.file_registry (sha256, source, remote_path, size_bytes, landing_uri, "
+            "status, received_at, dag_id, run_id) "
+            "VALUES (%s, %s, 'f', 1, 'u', 'PARSED', now(), 'd', 'r')",
+            (sha256, source),
+        )
+        warehouse(
+            "INSERT INTO ops.file_receipt VALUES "
+            "(%s, 'f', 1, now(), %s, false, now() - %s * interval '1 hour', 'r')",
+            (source, sha256, hours),
+        )
+    assert watch()[1]["page"] == "success"
+    assert scores()["freshness", "files from ftp_partner_a"] == ("CRITICAL", "7 h 00 min old")
+    assert scores()["freshness", "files from ftp_partner_b"][0] == "OK"
+    assert scores()["freshness", "files from sftp_infra_manager"] == ("UNKNOWN", "never updated")
+    assert "ALARM: files from ftp_partner_a" in mails.call_args.kwargs["subject"]
+
+
 def test_volumes_come_from_the_marts(warehouse, api):
     today = datetime.now(UTC).date()
     for week in range(6):

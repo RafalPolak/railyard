@@ -11,7 +11,7 @@ Arguments in, one JSON line out (the last line on stdout), and an exit code that
 | 10 | No new data | skip |
 | 20 | Blocking data-quality failure | fail, **no retry** |
 | 30 | Input contract violation | fail, **no retry** |
-| other | Transient or unexpected | retry with backoff |
+| other | Transient or unexpected | retry with backoff, after removing what the attempt before has left behind (ADR-0018) |
 
 ```
 <image> <job> --run-id dag/run/task/try --as-of 2026-03-30T06:00:00Z --params '{"work": "s3://..."}'

@@ -10,9 +10,9 @@ check_freshness, check_volumes, check_quarantine, check_quality, check_runs
 
 | Question | How |
 |---|---|
-| Is the data fresh? | The last event of each asset. Either a maximum age or a daily deadline |
+| Is the data fresh? | The last event of each asset, and the last file of each partner: a table stays fresh as long as one of two partners reports. Either a maximum age or a daily deadline |
 | Is it as much as usual? | The last complete day against the same weekday of the weeks before, by median and median distance. Unknown until there are four of them |
-| Is it usable? | Share of quarantined files and rejected records per source, last seven days |
+| Is it usable? | Share of quarantined files, rejected records and dead letters per source, last seven days |
 | Are the checks green? | The last result of every data quality check |
 | Is anything stuck? | Runs that have been open for hours, from Airflow's own API |
 

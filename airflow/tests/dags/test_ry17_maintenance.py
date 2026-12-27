@@ -1,10 +1,11 @@
 """ry17: what is thrown away, and what is not."""
 
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest import mock
 
 import pendulum
+import pytest
 
 from railyard_airflow import maintenance
 from railyard_airflow.logic import retention, sources
@@ -15,17 +16,12 @@ RULES = retention.load(CONFIG / "retention.yaml")
 NOW = datetime.now(UTC)
 
 
-def test_the_whole_house(run_dag, containers, warehouse, server, monkeypatch):
-    monkeypatch.setattr(maintenance, "lake_tables", lambda: ["gold.wagon_eta", "silver.schedule"])
+@pytest.fixture
+def house(containers, server, monkeypatch):
+    """One of the containers is not a job of ours but Airflow's command line."""
     monkeypatch.setattr(maintenance, "airflow_database", lambda: {"X": "secret"})
-    warehouse(
-        "INSERT INTO ops.health_check VALUES ('old', 's', 'UP', '', 1, now() - interval '91 days'),"
-        "('new', 's', 'UP', '', 1, now())"
-    )
-    night = pendulum.datetime(2026, 4, 1, 3, 40, tz="UTC")
     played = containers.execute
 
-    # One of the containers is not a job of ours but Airflow's command line.
     def execute(operator, context):
         if operator.task_id == "clean_airflow_database":
             assert operator._private_environment == {"X": "secret"}
@@ -37,14 +33,22 @@ def test_the_whole_house(run_dag, containers, warehouse, server, monkeypatch):
         "airflow.providers.docker.operators.docker.DockerOperator.execute",
         lambda operator, context: execute(operator, context),
     )
+    return containers
+
+
+def test_the_whole_house(run_dag, house, warehouse, monkeypatch):
+    monkeypatch.setattr(maintenance, "lake_tables", lambda: ["gold.wagon_eta", "silver.schedule"])
+    warehouse(
+        "INSERT INTO ops.health_check VALUES ('old', 's', 'UP', '', 1, now() - interval '91 days'),"
+        "('new', 's', 'UP', '', 1, now())"
+    )
+    night = pendulum.datetime(2026, 4, 1, 3, 40, tz="UTC")
     state, tasks = run_dag(MAINTENANCE, logical_date=night, run_conf={"thoroughly": True})
     assert (state, set(tasks.values())) == ("success", {"success"})
-    maintained = [params["table"] for name, params in containers.runs if name == "maintain-table"]
+    maintained = [params["table"] for name, params in house.runs if name == "maintain-table"]
     assert sorted(maintained) == ["gold.wagon_eta", "silver.schedule"]
-    assert all(
-        "orphans_after_days" in params for name, params in containers.runs if name != "airflow"
-    )
-    [command] = [params for name, params in containers.runs if name == "airflow"]
+    assert all("orphans_after_days" in params for name, params in house.runs if name != "airflow")
+    [command] = [params for name, params in house.runs if name == "airflow"]
     assert command[:3] == ["airflow", "db", "clean"]
     before = pendulum.parse(command[-1])
     assert 59 < (pendulum.now("UTC") - before).in_days() <= 60
@@ -69,14 +73,21 @@ def test_the_archives_of_the_partners(server):
     assert set(server.files) == {f"{folders[29]}/a.xml", "outbox/new.xml"}
 
 
-def test_the_catalog_knows_all_tables():
-    hook = mock.Mock()
-    hook.get_records.return_value = [("silver.a",)]
-    with mock.patch(
-        "airflow.providers.postgres.hooks.postgres.PostgresHook", return_value=hook
-    ) as made:
-        assert maintenance.lake_tables() == ["silver.a"]
-    made.assert_called_with(postgres_conn_id="lake_catalog")
+def test_the_catalog_knows_all_tables(warehouse, monkeypatch):
+    monkeypatch.setenv("AIRFLOW_CONN_LAKE_CATALOG", os.environ["AIRFLOW_CONN_WAREHOUSE"])
+    warehouse("DROP TABLE IF EXISTS iceberg_tables")
+    # A new stack: no job has written to the lake yet
+    assert maintenance.lake_tables() == []
+    warehouse("CREATE TABLE iceberg_tables (table_namespace text, table_name text)")
+    warehouse("INSERT INTO iceberg_tables VALUES ('silver', 'a'), ('gold', 'b')")
+    assert maintenance.lake_tables() == ["gold.b", "silver.a"]
+    warehouse("DROP TABLE iceberg_tables")
+
+
+def test_a_house_without_rooms_is_clean(run_dag, house, warehouse, monkeypatch):
+    monkeypatch.setattr(maintenance, "lake_tables", list)
+    state, tasks = run_dag(MAINTENANCE)
+    assert (state, tasks["maintain_table"]) == ("success", "skipped")
 
 
 def test_only_the_container_gets_the_password(monkeypatch):

@@ -22,5 +22,5 @@ wait_for_files → list_new_files → transfer (mapped) → register_files → a
 **Nothing is taken twice.** The key in the landing zone contains the hash, so a repeated transfer
 writes the same object. The same content under another name is booked as a duplicate.
 
-**When it fails.** `transfer` is retried three times. After that the files are still on the server and
+**When it fails.** `transfer` is repeated for about two and a half minutes. After that the files are still on the server and
 the next run takes them. Check the server with `ry01_signal_check`.

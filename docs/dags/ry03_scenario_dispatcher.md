@@ -17,6 +17,9 @@ Trigger it with the form. The same scenario, dates, seed and faults always give 
 | `partner_outage` | Partner A is silent for twelve hours, then catches up |
 | `schema_drift` | Train running messages switch to schema v2 on the second day |
 
+**Volume** multiplies the wagons, for load tests: at 10, the same trains carry ten times as many, and the yards sort them
+ten times as fast.
+
 **Repeating is safe.** The run id is the request id, so a retried POST does not start a second
 simulation. Files are replaced by identical ones; Kafka messages are sent again.
 

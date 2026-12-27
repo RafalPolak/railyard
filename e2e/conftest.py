@@ -3,6 +3,8 @@
 import io
 import os
 import time
+from collections import Counter
+from contextlib import contextmanager
 
 import psycopg2
 import pytest
@@ -44,6 +46,20 @@ class Airflow:
         tasks = self.call("GET", f"{path}/taskInstances")["task_instances"]
         return run_id, state, {task["task_id"]: task["state"] for task in tasks}
 
+    def backfill(self, dag_id: str, first: str, last: str, timeout: int = 2400) -> None:
+        window = {"from_date": first, "to_date": last}
+        order = {
+            "dag_id": dag_id,
+            "max_active_runs": 3,
+            "reprocess_behavior": "completed",
+            **window,
+        }
+        backfill = self.call("POST", "backfills", json=order)["id"]
+        deadline = time.monotonic() + timeout
+        while self.call("GET", f"backfills/{backfill}")["completed_at"] is None:
+            assert time.monotonic() < deadline, "the backfill does not end"
+            time.sleep(3)
+
     def pause(self, dag_id: str, paused: bool) -> None:
         self.call("PATCH", f"dags/{dag_id}", json={"is_paused": paused})
 
@@ -80,6 +96,7 @@ def airflow() -> Airflow:
     return Airflow()
 
 
+@contextmanager
 def _cursor(dsn: str):
     connection = psycopg2.connect(dsn)
     connection.autocommit = True
@@ -90,12 +107,20 @@ def _cursor(dsn: str):
 
 @pytest.fixture
 def warehouse():
-    yield from _cursor(os.environ["WAREHOUSE_DSN"])
+    with _cursor(os.environ["WAREHOUSE_DSN"]) as cursor:
+        yield cursor
+
+
+@pytest.fixture
+def new_warehouse():
+    """A new connection whenever it is called, for tests that the old one would not survive."""
+    return lambda: _cursor(os.environ["WAREHOUSE_DSN"])
 
 
 @pytest.fixture
 def fleet_database():
-    yield from _cursor(os.environ["LEGACY_TMS_DSN"])
+    with _cursor(os.environ["LEGACY_TMS_DSN"]) as cursor:
+        yield cursor
 
 
 class Kafka:
@@ -116,12 +141,35 @@ class Kafka:
         ]
         return sum(high for _, high in offsets)
 
-    def send(self, topic: str, value: bytes, schema_version: int) -> None:
+    def send(self, topic: str, value: bytes, schema_version: int, times: int = 1) -> None:
         from confluent_kafka import Producer
 
         producer = Producer({"bootstrap.servers": "kafka:9092"})
-        producer.produce(topic, value, headers={"schema-version": str(schema_version)})
+        for _ in range(times):
+            producer.produce(topic, value, headers={"schema-version": str(schema_version)})
         assert producer.flush(10) == 0
+
+    def read(self, topic: str) -> list[tuple[bytes, dict[str, str]]]:
+        """Value and headers of every message, partition by partition."""
+        from confluent_kafka import OFFSET_BEGINNING, TopicPartition
+
+        partitions = self.consumer.list_topics(topic, timeout=10).topics[topic].partitions
+        self.consumer.assign([TopicPartition(topic, p, OFFSET_BEGINNING) for p in partitions])
+        found, expected = [], self.messages(topic)
+        while len(found) < expected:
+            batch = self.consumer.consume(expected - len(found), timeout=20)
+            assert batch, f"{topic}: {len(found)} of {expected} messages"
+            for message in batch:
+                headers = {key: value.decode() for key, value in message.headers() or []}
+                found.append((message.value(), headers))
+        self.consumer.unassign()
+        return found
+
+    def versions(self, topic: str) -> Counter:
+        return Counter(headers["schema-version"] for _, headers in self.read(topic))
+
+    def last(self, topic: str) -> tuple[bytes, dict[str, str]]:
+        return self.read(topic)[-1]
 
 
 @pytest.fixture(scope="session")

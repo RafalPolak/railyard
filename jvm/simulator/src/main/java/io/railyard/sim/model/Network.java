@@ -55,6 +55,24 @@ public record Network(
         public LocationCode locationCode() {
             return LocationCode.parse(code);
         }
+
+        private Location times(int volume) {
+            return new Location(
+                    id,
+                    code,
+                    tiploc,
+                    localCode,
+                    name,
+                    localName,
+                    kind,
+                    timezone,
+                    latitude,
+                    longitude,
+                    tracks,
+                    humpPerHour * volume,
+                    haltMinutes,
+                    reporters);
+        }
     }
 
     public record Link(int from, int to, double minutes) {
@@ -76,6 +94,22 @@ public record Network(
 
     public static Network load() {
         return Config.YAML.convertValue(Config.read("network.yaml"), Network.class);
+    }
+
+    /**
+     * The same network with {@code volume} times the wagons. Trains get longer and humps faster to match. So everything
+     * happens as it usually would, only more of it: this is for load tests, not for realism.
+     */
+    Network times(int volume) {
+        return new Network(
+                timezone,
+                railwayUndertakings,
+                locations.stream().map(location -> location.times(volume)).toList(),
+                links,
+                services,
+                wagonTypes,
+                delayCodes,
+                new Fleet(fleet.wagons * volume, fleet.firstReleaseHours, fleet.trainCapacity * volume));
     }
 
     public Location location(int id) {

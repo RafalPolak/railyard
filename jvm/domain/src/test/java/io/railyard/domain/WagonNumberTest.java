@@ -20,6 +20,7 @@ class WagonNumberTest {
     void everySpellingIsTheSameWagon(String text) {
         assertThat(WagonNumber.parse(text)).isEqualTo(new WagonNumber("218124712173"));
         assertThat(WagonNumber.parse(text)).hasToString("21 81 2471 217-3");
+        assertThat(WagonNumber.validate(text)).isEqualTo(Validation.valid(WagonNumber.parse(text)));
     }
 
     @Test
