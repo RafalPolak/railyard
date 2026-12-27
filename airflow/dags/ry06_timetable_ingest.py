@@ -25,6 +25,7 @@ from railyard_airflow.task_groups.ingest import ingest_pipeline
     ),
 )
 def ry06_timetable_ingest():
+    """The common way of a file, with two steps to silver."""
     ingest_pipeline(
         "timetables",
         silver_jobs={

@@ -23,6 +23,7 @@ final class PartnerAFeed {
 
     private PartnerAFeed() {}
 
+    /** One file for each hour in which partner A has something to report. */
     static List<FeedItem> items(World world, Faults faults) {
         List<FeedItem> items = new ArrayList<>();
         WagonReports.batches(world, REPORTER, Duration.ofHours(1), faults).forEach((end, reports) -> {

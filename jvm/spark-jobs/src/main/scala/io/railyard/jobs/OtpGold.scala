@@ -66,6 +66,7 @@ object OtpGold extends SparkJob {
       )
   }
 
+  /** The shares per day, company and route. */
   private[jobs] def daily(trains: DataFrame): DataFrame = {
     val ran = col("outcome") === "RAN"
     def number(condition: Column): Column = sum(when(condition, 1L).otherwise(0L))

@@ -16,11 +16,13 @@ public record LocationCode(String country, String primaryCode) {
         }
     }
 
+    /** Reads the seven characters as partners write them. */
     public static LocationCode parse(String text) {
         int split = Math.min(2, text.length());
         return new LocationCode(text.substring(0, split), text.substring(split));
     }
 
+    /** The same for data from outside, where a mistake is a value and not an exception. */
     public static Validation<DataError, LocationCode> validate(String text) {
         return DataError.check(DataError.Reason.INVALID_LOCATION_CODE, () -> parse(text));
     }

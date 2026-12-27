@@ -3,18 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from html import escape
 from typing import Any
+
+from railyard_airflow import mails
 
 
 def alert(anomalies: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
     """Subject and body of the mail about trains that have suddenly lost much time."""
-    rows = "".join(
-        f"<tr><td>{escape(a['train_uid'])}</td><td>{a['location_id']}</td><td>{a['minutes']}</td></tr>"
-        for a in anomalies
-    )
-    header = "<tr><th>Train</th><th>Location</th><th>Minutes lost since the last point</th></tr>"
-    return (
-        f"[railyard] {len(anomalies)} trains with a sudden delay",
-        f"<table>{header}{rows}</table>",
-    )
+    columns = ("Train", "Location", "Minutes lost since the last point")
+    rows = [(a["train_uid"], a["location_id"], a["minutes"]) for a in anomalies]
+    subject = f"[railyard] {len(anomalies)} trains with a sudden delay"
+    return subject, mails.table(columns, rows)

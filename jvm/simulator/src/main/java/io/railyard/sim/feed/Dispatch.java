@@ -8,6 +8,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A simulated world, ready to be published.
@@ -19,7 +21,11 @@ import java.util.TreeMap;
 public record Dispatch(
         DispatchRequest request, List<FeedItem> items, Map<String, byte[]> truth, Map<String, Object> summary) {
 
+    private static final Logger LOG = LoggerFactory.getLogger(Dispatch.class);
+
+    /** Simulates the world and writes everything that partners would send about it. Nothing leaves the memory yet. */
     public static Dispatch prepare(DispatchRequest request) {
+        long started = System.nanoTime();
         World world = World.simulate(
                 Scenario.load(request.scenario()),
                 request.startDate(),
@@ -43,13 +49,12 @@ public record Dispatch(
         items.removeIf(item -> !request.targets().contains(item.target()));
         items.sort(Comparator.comparing(FeedItem::availableAt));
 
-        return new Dispatch(
-                request,
-                List.copyOf(items),
-                Truth.files(world, injected, fleet),
-                summary(request, world, items, injected));
+        Map<String, Object> summary = summary(request, world, items, injected);
+        LOG.info("simulated in {} ms: {}", (System.nanoTime() - started) / 1_000_000, summary);
+        return new Dispatch(request, List.copyOf(items), Truth.files(world, injected, fleet), summary);
     }
 
+    /** Counts of what is published, of what is true, and of what was broken on purpose. */
     private static Map<String, Object> summary(
             DispatchRequest request, World world, List<FeedItem> items, List<Faults.Injected> injected) {
         Map<String, Integer> published = new TreeMap<>();

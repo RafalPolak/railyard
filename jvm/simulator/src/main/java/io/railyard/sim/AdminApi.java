@@ -21,6 +21,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 
 /**
  * Accepts scenarios over HTTP and works on them one after the other.
@@ -38,9 +39,11 @@ final class AdminApi implements AutoCloseable {
 
     /** Does the work and returns a summary of it. */
     interface Dispatcher {
+        /** Returns when everything is published, or throws the reason why it is not. */
         Map<String, Object> dispatch(DispatchRequest request) throws IOException, InterruptedException;
     }
 
+    /** The life of a run. The last two are final, but a failed run can be ordered again. */
     enum Status {
         QUEUED,
         RUNNING,
@@ -48,6 +51,7 @@ final class AdminApi implements AutoCloseable {
         FAILED
     }
 
+    /** An order and what has become of it, as the API shows it. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Run(
             @JsonProperty("run_id") String runId,
@@ -82,6 +86,7 @@ final class AdminApi implements AutoCloseable {
         this.dispatcher = dispatcher;
     }
 
+    /** Answers from now on. With port 0 the system chooses a free one. */
     static AdminApi start(int port, Dispatcher dispatcher) throws IOException {
         AdminApi api = new AdminApi(HttpServer.create(new InetSocketAddress(port), 0), dispatcher);
         api.server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
@@ -90,6 +95,7 @@ final class AdminApi implements AutoCloseable {
         return api;
     }
 
+    /** Where it really listens. */
     int port() {
         return server.getAddress().getPort();
     }
@@ -151,22 +157,31 @@ final class AdminApi implements AutoCloseable {
         Run fresh = new Run(id, Status.QUEUED, request, null, null);
         Run current = runs.merge(id, fresh, (known, retry) -> known.status == Status.FAILED ? retry : known);
         if (current == fresh) {
+            LOG.info("run {} is accepted: {}", id, request);
             worker.execute(() -> work(fresh));
         } else if (!current.request.equals(request)) {
+            LOG.warn("run {} exists already, for a different order", id);
             return error(409, "request_id was already used for a different request");
+        }
+        if (current != fresh) {
+            LOG.info("run {} is known already, it is {}", id, current.status);
         }
         return new Answer(202, current);
     }
 
     private void work(Run run) {
-        LOG.info("run {}: {}", run.runId, run.request);
+        MDC.put("run", run.runId);
+        LOG.info("run {} begins", run.runId);
         runs.put(run.runId, run.now(Status.RUNNING, null, null));
         try {
             Map<String, Object> summary = dispatcher.dispatch(run.request);
             runs.put(run.runId, run.now(Status.SUCCEEDED, summary, null));
+            LOG.info("run {} is done: {}", run.runId, summary);
         } catch (Exception problem) {
             LOG.error("run {} failed", run.runId, problem);
             runs.put(run.runId, run.now(Status.FAILED, null, problem.toString()));
+        } finally {
+            MDC.clear();
         }
     }
 

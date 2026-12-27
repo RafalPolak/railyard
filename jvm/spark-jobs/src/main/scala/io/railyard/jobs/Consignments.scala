@@ -3,7 +3,7 @@ package io.railyard.jobs
 import java.time.Instant
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
-import io.railyard.spark.{DataQuality, JobContext, JobResult, NoNewData, SparkJob}
+import io.railyard.spark.{DataQuality, JobContext, JobResult, NoNewData, NoPlacesYet, SparkJob}
 import org.apache.spark.sql.functions._
 
 /** Where each wagon has to go, from the consignment notes in the legacy database: `silver.consignment`.
@@ -26,9 +26,11 @@ object ConsignmentsSilver extends SparkJob {
     if (newest.forall(time => known.exists(!_.isBefore(time))))
       throw new NoNewData("no new consignment notes")
 
-    val codes = context.reference
-      .crosswalk(spark)
-      .toSeq
+    // No failure and no alarm: the watermark stays, so the next run reads the same notes again.
+    val crosswalk =
+      try context.reference.crosswalk(spark)
+      catch { case notYet: NoPlacesYet => throw new NoNewData(notYet.getMessage) }
+    val codes = crosswalk.toSeq
       .collect { case (("TAF", code), place) => (code, place.locationId) }
       .toDF("code", "id")
     val rows = notes
@@ -46,6 +48,7 @@ object ConsignmentsSilver extends SparkJob {
         context.reference.table(spark, _).where("active")
       )
     val count = rows.count()
+    log.info(s"$count notes, written since ${known.fold("the beginning")(_.toString)} up to ${newest.get}")
     rows.unpersist()
     notes.unpersist()
     val watermark = JsonNodeFactory.instance.textNode(newest.get.toString)

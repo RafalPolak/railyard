@@ -27,6 +27,7 @@ public record WagonNumber(String digits) {
         return new WagonNumber(SEPARATORS.matcher(text).replaceAll(""));
     }
 
+    /** The same for data from outside, where a mistake is a value and not an exception. */
     public static Validation<DataError, WagonNumber> validate(String text) {
         return DataError.check(DataError.Reason.INVALID_WAGON_NUMBER, () -> parse(text));
     }

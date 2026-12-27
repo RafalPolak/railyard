@@ -27,6 +27,7 @@ final class WeatherPublisher implements Publisher {
         this.server = server;
     }
 
+    /** Makes the service forget the scenario before. */
     static WeatherPublisher connect(URI server) throws IOException {
         WeatherPublisher publisher = new WeatherPublisher(server);
         byte[] ours =

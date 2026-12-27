@@ -9,6 +9,7 @@ import pytest
 
 from railyard_airflow import maintenance
 from railyard_airflow.logic import retention, sources
+from railyard_airflow.operators.airflow_cli import AirflowCliOperator
 
 MAINTENANCE = "ry17_lakehouse_maintenance"
 CONFIG = Path(__file__).parents[2] / "dags/config"
@@ -91,7 +92,26 @@ def test_a_house_without_rooms_is_clean(run_dag, house, warehouse, monkeypatch):
 
 
 def test_only_the_container_gets_the_password(monkeypatch):
-    monkeypatch.setenv("AIRFLOW_CONN_AIRFLOW_DB", "postgresql://airflow:secret@db:5432/airflow")
+    # As a connection URI, and with characters that mean something in a URL
+    connection = "postgresql://airflow:s%40crt%2F1@db:5432/airflow"
+    monkeypatch.setenv("AIRFLOW_CONN_AIRFLOW_DB", connection)
     [url] = maintenance.airflow_database().values()
-    assert url == "postgresql+psycopg2://airflow:secret@db:5432/airflow"
-    assert maintenance.container()["network_mode"] == "railyard_platform"
+    assert url == "postgresql+psycopg2://airflow:s%40crt%2F1@db:5432/airflow"
+    task = AirflowCliOperator(task_id="t", command=["airflow", "version"])
+    assert (task.image, task.network_mode) == ("railyard/airflow:dev", "railyard_platform")
+    assert "s%40crt" not in str(vars(task))
+
+
+def test_the_books_of_the_jobs_are_cleaned_in_the_right_order(warehouse):
+    """The results of checks point to the run of a job, so Postgres would refuse the other order."""
+    job = (
+        "INSERT INTO ops.job_runs (job_run_id, job, exit_code, finished_at) VALUES (%s, 'j', 0, %s)"
+    )
+    check = "INSERT INTO ops.dq_results VALUES (%s, 't', 'c', 'WARN', true, '', '', %s)"
+    for name, age in {"ancient": 400, "old": 200, "new": 1}.items():
+        warehouse(job, (name, NOW - timedelta(days=age)))
+        warehouse(check, (name, NOW - timedelta(days=age)))
+    deleted = maintenance.clean_warehouse(RULES.warehouse)
+    assert (deleted["ops.dq_results"], deleted["ops.job_runs"]) == (2, 1)
+    assert warehouse("SELECT job_run_id FROM ops.dq_results") == [("new",)]
+    assert sorted(warehouse("SELECT job_run_id FROM ops.job_runs")) == [("new",), ("old",)]

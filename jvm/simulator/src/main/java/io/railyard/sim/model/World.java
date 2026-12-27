@@ -14,6 +14,7 @@ public record World(
         Timetable timetable,
         History history) {
 
+    /** With the usual number of wagons. */
     public static World simulate(Scenario scenario, LocalDate start, int days, long seed) {
         return simulate(scenario, start, days, seed, 1);
     }

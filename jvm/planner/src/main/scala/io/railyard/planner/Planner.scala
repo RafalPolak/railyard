@@ -20,6 +20,8 @@ final case class Handling(process: Duration, cutoff: Duration)
 
 /** The way of a wagon to its destination, never empty. */
 final case class Route(legs: Seq[Leg]) {
+
+  /** When the wagon is at its destination. */
   def arrival: Instant = legs.last.arrives
 
   /** The trains, each once, in order. */
@@ -97,6 +99,7 @@ final class Planner(timetable: Iterable[Leg], handling: Int => Handling) extends
   }
 }
 
+/** The notes that a query makes on its way through the legs. */
 object Planner {
 
   /** @param boarded

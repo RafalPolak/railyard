@@ -33,6 +33,7 @@ public record Scenario(
         outages = outages == null ? List.of() : List.copyOf(outages);
     }
 
+    /** One of {@link #NAMES}. */
     public static Scenario load(String name) {
         if (!NAMES.contains(name)) {
             throw new IllegalArgumentException("unknown scenario '" + name + "', choose one of " + NAMES);

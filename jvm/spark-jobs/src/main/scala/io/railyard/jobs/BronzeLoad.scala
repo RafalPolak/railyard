@@ -20,11 +20,17 @@ object BronzeLoad extends SparkJob {
 
   override def run(context: JobContext): JobResult = {
     val files = context.landing.workList(context.args.required("work"))
-    val (rows, rejects) = load(context, files, context.args.required("domain"))
+    val (domain, sources) = (context.args.required("domain"), files.map(_.source).distinct.sorted)
+    log.info(s"parsing ${files.size} files of $domain from ${sources.mkString(", ")}")
+    val (rows, rejects) = load(context, files, domain)
     JobResult(rowsIn = rows + rejects, rowsOut = rows, rowsRejected = rejects)
   }
 
-  /** @return the number of rows and of rejects */
+  /** Parses files into the two tables of their domain.
+    *
+    * @return
+    *   the number of rows and of rejects
+    */
   private[jobs] def load(context: JobContext, files: Seq[LandedFile], domain: String): (Long, Long) = {
     val load = new Load(context.spark, context.landing, files, context.args.asOf)
     Lineage.reads("landing", domain)
@@ -54,13 +60,16 @@ object BronzeLoad extends SparkJob {
     }
   }
 
-  /** Lazy, so that the size of a file does not matter. The stream is closed when the task ends. */
+  /** Lazy, so that the size of a file does not matter. The file is closed when the task ends, and after it
+    * the connection of this task: whatever was registered last runs first.
+    */
   private def read[T](
       landing: Landing,
       file: LandedFile,
       ingestedAt: Instant,
       toRow: (LandedFile, Origin, Any) => T
   ): Iterator[Outcome[T]] = {
+    TaskContext.get().addTaskCompletionListener[Unit](_ => landing.close())
     val stream = landing.open(file.uri)
     TaskContext.get().addTaskCompletionListener[Unit](_ => stream.close())
     Format.of(file.format).parser.parse(stream).iterator.asScala.map { result =>

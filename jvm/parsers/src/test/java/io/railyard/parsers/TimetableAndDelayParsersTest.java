@@ -170,6 +170,13 @@ class TimetableAndDelayParsersTest {
         assertThat(Read.all(parser, file)).singleElement().isInstanceOf(ParseResult.Rejected.class);
     }
 
+    /** Files that somebody has opened on Windows have other line ends. That changes nothing. */
+    @Test
+    void lineEndsDoNotMatter() {
+        assertThat(Read.all(parser, String.join("\r\n", lines) + "\r\n")).isEqualTo(Read.all(parser, join(lines)));
+        assertThat(Read.all(parser, String.join("\n", lines))).isEqualTo(Read.all(parser, join(lines)));
+    }
+
     @Test
     void withoutItsTrailerAFileIsTruncated() {
         ContractViolation.Code truncated = ContractViolation.Code.TRUNCATED;

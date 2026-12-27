@@ -22,10 +22,14 @@ import org.apache.spark.sql.functions._
   */
 private[jobs] object Reprocess {
 
-  /** @param files
+  /** The tables that belong together. They are changed together, or not at all.
+    *
+    * @param files
     *   the bronze tables that landed files are loaded into
     */
   final case class Domain(files: Option[Tables.BronzeTables], rejects: LakeTable, silver: Seq[LakeTable]) {
+
+    /** In the order in which data flows through them. */
     def tables: Seq[LakeTable] = files.map(_.records).toSeq ++ Seq(rejects) ++ silver
   }
 
@@ -46,11 +50,13 @@ private[jobs] object Reprocess {
     "train_running" -> Domain(None, Tables.TrainRunningRejects, Seq(Tables.TrainPassing))
   )
 
+  /** The one in the parameter `domain`. */
   def domain(context: JobContext): Domain = {
     val name = context.args.required("domain")
     Domains.getOrElse(name, throw new IllegalArgumentException(s"unknown domain $name"))
   }
 
+  /** Everything that `work` reads and writes is on the branch of this run. */
   def onBranch(context: JobContext)(work: => JobResult): JobResult = {
     val key = "spark.wap.branch"
     context.spark.conf.set(key, context.args.branch)
@@ -58,6 +64,7 @@ private[jobs] object Reprocess {
     finally context.spark.conf.unset(key)
   }
 
+  /** A condition that Iceberg can use to skip files, unlike a cast to a date. */
   def utcDay(column: String, day: LocalDate): Column = {
     val start = day.atStartOfDay(ZoneOffset.UTC).toInstant
     col(column) >= start && col(column) < start.plus(Duration.ofDays(1))
@@ -104,6 +111,7 @@ object ReprocessReplay extends SparkJob {
     val files = landed(context, tables, context.args.dates("dates"))
     if (files.isEmpty) throw new NoNewData("no file has brought anything for these days")
     val hashes = files.map(_.sha256)
+    log.info(s"parsing ${files.size} files again, in place of what they have brought before")
     tables.records.deleteAll(context.spark, "_file_sha256", hashes)
     // What the silver jobs have refused is their business: they write it again for the days that they rebuild.
     tables.rejects.deleteAll(context.spark, "_file_sha256", hashes, also = "stage = 'parse'")
@@ -148,6 +156,7 @@ object ReprocessDay extends SparkJob {
 
   override def run(context: JobContext): JobResult = Reprocess.onBranch(context) {
     val day = LocalDate.parse(context.args.required("date"))
+    log.info(s"working out $day again on ${context.args.branch}")
     context.args.required("domain") match {
       case "wagon_events"  => WagonEventsSilver.rebuild(context, day)
       case "delay_reports" => DelayReportsSilver.rebuild(context, day)
@@ -204,6 +213,8 @@ object ReprocessCompare extends SparkJob {
       before.unpersist()
       after.unpersist()
     }
+    log.info(s"${changes.size} days of tables would change: $changes")
+    if (!problems.isEmpty) log.warn(s"not plausible: $problems")
     JobResult(
       rowsIn = rows,
       rowsOut = rows,
@@ -289,6 +300,8 @@ object ReprocessUndo extends SparkJob {
   * same one.
   */
 private[jobs] object FirstOf {
+
+  /** One row per key: the first in this order. */
   def apply(rows: DataFrame, key: Seq[String], order: Column*): DataFrame =
     rows
       .withColumn("copy", row_number().over(Window.partitionBy(key.map(col): _*).orderBy(order: _*)))

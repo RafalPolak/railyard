@@ -22,6 +22,7 @@ public enum Format {
         return domain;
     }
 
+    /** Has no state, so one is enough for all threads. */
     public FileParser<?> parser() {
         return parser;
     }
@@ -32,6 +33,7 @@ public enum Format {
         return name().toLowerCase(Locale.ROOT);
     }
 
+    /** The reverse of {@link #toString()}. */
     public static Format of(String text) {
         return valueOf(text.toUpperCase(Locale.ROOT));
     }

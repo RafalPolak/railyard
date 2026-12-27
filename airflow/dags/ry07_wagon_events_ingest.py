@@ -25,6 +25,7 @@ from railyard_airflow.task_groups.ingest import ingest_pipeline
     ),
 )
 def ry07_wagon_events_ingest():
+    """The common way of a file."""
     ingest_pipeline(
         "wagon_events",
         silver_jobs={"silver_merge": "wagon-events-silver"},

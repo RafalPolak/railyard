@@ -40,8 +40,8 @@ what is there.
 3. **When they are back**, do nothing. Everything arrives at once, the affected days are computed again, and dashboards follow
    within minutes. Yards that only this partner reports show no traffic until then.
 
-Reports older than seven days are refused as too late (`LATE_BEYOND_WINDOW`). After such a long silence, load the days with
-`ry16`, mode `replay_from_landing`.
+Wagon movements that are more than seven days late are refused at first (`LATE_BEYOND_WINDOW`). After such a long silence, run
+`ry16` for the days of the silence, domain `wagon_events`, mode `rebuild_silver`: it takes them all.
 
 ## A partner has changed its format
 

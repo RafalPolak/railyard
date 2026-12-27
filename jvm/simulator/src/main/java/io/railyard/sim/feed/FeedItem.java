@@ -7,8 +7,10 @@ import java.util.SortedMap;
 /** One thing a partner publishes, and when. */
 public sealed interface FeedItem {
 
+    /** Who receives it. */
     Target target();
 
+    /** When it leaves the partner, on the simulated clock. */
     Instant availableAt();
 
     /** How the producer shows that a file is complete. FTP has no transactions, so this is an agreement. */
@@ -25,6 +27,7 @@ public sealed interface FeedItem {
     record RemoteFile(Target target, String path, byte[] content, Handover handover, Instant availableAt)
             implements FeedItem {
 
+        /** The same kind of delivery with other content, for broken files and second attempts. */
         RemoteFile with(String newPath, byte[] newContent, Instant newAvailableAt) {
             return new RemoteFile(target, newPath, newContent, handover, newAvailableAt);
         }
@@ -62,6 +65,7 @@ public sealed interface FeedItem {
         }
     }
 
+    /** A message for a topic. The schema version travels in its header, and the content may be broken. */
     record Message(String topic, String key, int schemaVersion, byte[] value, Instant availableAt) implements FeedItem {
 
         @Override

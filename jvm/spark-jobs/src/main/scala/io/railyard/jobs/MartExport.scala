@@ -38,6 +38,7 @@ object MartExport extends SparkJob {
       try {
         val loads = tables.map(stage(context, connection, _, dates))
         swap(connection, loads, dates)
+        loads.foreach(load => log.info(s"${load.mart}: ${load.rows} rows, visible now"))
         val rows = loads.map(_.rows).sum
         JobResult(rowsIn = rows, rowsOut = rows, affectedDates = dates)
       } finally

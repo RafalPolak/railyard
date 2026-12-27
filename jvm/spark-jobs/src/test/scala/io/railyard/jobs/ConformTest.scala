@@ -1,8 +1,31 @@
 package io.railyard.jobs
 
 import java.time.{Instant, LocalDate, LocalDateTime}
+import java.util.concurrent.ConcurrentHashMap
+import scala.collection.mutable
+import scala.jdk.CollectionConverters._
 
-import io.railyard.spark.Place
+import io.railyard.spark.{Landing, Place}
+import org.apache.iceberg.hadoop.HadoopFileIO
+
+/** Files on disk, and a list of who has opened and closed them. */
+final class CountedFileIO extends HadoopFileIO {
+  override def initialize(properties: java.util.Map[String, String]): Unit = {
+    super.initialize(properties)
+    CountedFileIO.opened += System.identityHashCode(this)
+    ()
+  }
+  override def close(): Unit = {
+    CountedFileIO.closed += System.identityHashCode(this)
+    ()
+  }
+}
+
+object CountedFileIO {
+  private def set: mutable.Set[Int] = ConcurrentHashMap.newKeySet[Int]().asScala
+  val opened: mutable.Set[Int] = set
+  val closed: mutable.Set[Int] = set
+}
 
 /** The rules for single reports and small groups of them. */
 class ConformTest extends JobSuite {
@@ -69,6 +92,8 @@ class ConformTest extends JobSuite {
     reason(exact.copy(reported_ts = Some(noon.plusSeconds(7 * 86400 + 1)))) shouldBe Some(
       "LATE_BEYOND_WINDOW"
     )
+    val old = exact.copy(reported_ts = Some(noon.plusSeconds(400 * 86400)))
+    WagonEventsSilver.conform(old, crosswalk, ofAnyAge = true).reject shouldBe None
     val reject = WagonEventsSilver.conform(exact.copy(location_code = "XA99999"), crosswalk).reject.get
     (reject._file_sha256, reject._record_offset, reject.detail) shouldBe (("sha", 5L, "TAF XA99999"))
   }
@@ -220,6 +245,17 @@ class ConformTest extends JobSuite {
         reject.raw shouldBe bad
       case rejects => fail(s"expected one reject: $rejects")
     }
+  }
+
+  test("every task gives its connection to the landing zone back") {
+    val feeds = SimulatedFeeds.Clean
+    val some =
+      context("work" -> feeds.workList(feeds.of("delay_reports")), "domain" -> "delay_reports")
+    val landing = new Landing(classOf[CountedFileIO].getName, Map.empty)
+    BronzeLoad.run(some.copy(landing = landing))
+    landing.close()
+    CountedFileIO.opened.size should be > 1
+    CountedFileIO.closed should contain theSameElementsAs CountedFileIO.opened
   }
 
   test("bronze knows its domains") {

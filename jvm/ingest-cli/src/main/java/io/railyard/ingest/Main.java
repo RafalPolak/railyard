@@ -22,6 +22,7 @@ import java.util.concurrent.Future;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
@@ -51,10 +52,12 @@ public final class Main {
         this.storages = storages;
     }
 
+    /** Ends the JVM with the exit code of the job, which says what Airflow has to do next. */
     public static void main(String[] args) {
         System.exit(commandLine(System.getenv()).execute(args));
     }
 
+    /** The command line, with the storage that fits the URIs of the work list. */
     static CommandLine commandLine(Map<String, String> environment) {
         return new CommandLine(new Main(scheme -> "file".equals(scheme) ? Storage.local() : Storage.s3(environment)))
                 .setExecutionExceptionHandler((problem, command, parsed) -> {
@@ -83,6 +86,7 @@ public final class Main {
         String inspect(Storage storage, URI uri, ObjectNode entry) throws IOException;
     }
 
+    /** Reads only the start of each file, so that this takes seconds for hundreds of them. */
     @Command(name = "classify", description = "Finds out what each file is.")
     int classify(@CommandLine.Mixin JobOptions options) throws IOException, InterruptedException {
         return run("classify", options, (storage, uri, entry) -> {
@@ -98,6 +102,7 @@ public final class Main {
         });
     }
 
+    /** Reads each file from start to end, but keeps nothing of it. */
     @Command(name = "validate", description = "Checks that each file is complete and keeps its contract.")
     int validate(@CommandLine.Mixin JobOptions options) throws IOException, InterruptedException {
         // Created once, because compiling the XML schema takes longer than checking a file.
@@ -120,7 +125,10 @@ public final class Main {
         JsonNode params = JSON.readTree(options.params);
         URI work = URI.create(params.required("work").asText());
         URI out = URI.create(params.required("out").asText());
-        LOG.info("{} for {}", job, options.runId);
+        // On every line until the program ends. A log collector can put the lines of one run together by that.
+        MDC.put("run", options.runId);
+        MDC.put("job", job);
+        LOG.info("{} for {}, with {}", job, options.runId, params);
         try (Storage storage = storages.apply(work.getScheme())) {
             JsonNode workList;
             try (InputStream list = storage.open(work)) {
@@ -140,17 +148,24 @@ public final class Main {
                     .put("out", out.toString())
                     .put("duration_ms", (System.nanoTime() - started) / 1_000_000);
             result.set("counts", JSON.valueToTree(counts));
+            LOG.info("{} files after {} ms: {}", files.size(), result.get("duration_ms"), counts);
             spec.commandLine().getOut().println(result);
             return files.isEmpty() ? NO_NEW_DATA : CommandLine.ExitCode.OK;
         }
     }
 
+    /** Several files at a time, because most of the work is waiting for the storage. */
     private static Map<String, Integer> inspectAll(Storage storage, ArrayNode files, Inspection inspection)
             throws IOException, InterruptedException {
         List<Future<String>> outcomes = new ArrayList<>();
+        Map<String, String> run = MDC.getCopyOfContextMap();
         try (ExecutorService threads = Executors.newFixedThreadPool(THREADS)) {
             for (JsonNode file : files) {
-                outcomes.add(threads.submit(() -> inspect(storage, (ObjectNode) file, inspection)));
+                outcomes.add(threads.submit(() -> {
+                    // What is on every line belongs to a thread, and these are new ones.
+                    MDC.setContextMap(run);
+                    return inspect(storage, (ObjectNode) file, inspection);
+                }));
             }
         }
         Map<String, Integer> counts = new TreeMap<>();
@@ -165,10 +180,13 @@ public final class Main {
         return counts;
     }
 
+    /** One file. A broken one is an answer too: its entry gets a reason, and the others go on. */
     private static String inspect(Storage storage, ObjectNode file, Inspection inspection) throws IOException {
         URI uri = URI.create(file.required("uri").asText());
         try {
-            return inspection.inspect(storage, uri, file);
+            String outcome = inspection.inspect(storage, uri, file);
+            LOG.debug("{}: {}", uri, outcome);
+            return outcome;
         } catch (ContractViolation violation) {
             LOG.warn("{}: {}", uri, violation.toString());
             file.put("reason", violation.code().name());

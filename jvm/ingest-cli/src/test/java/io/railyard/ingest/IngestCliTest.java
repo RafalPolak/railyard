@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -184,6 +185,38 @@ class IngestCliTest {
                 .isEqualTo("there is no agreement about version 2.0");
     }
 
+    /** XXE: a partner could make us read our own files, or call servers that only we can reach. */
+    @Test
+    void aFileCannotSendUsElsewhere() throws IOException {
+        AtomicInteger calls = new AtomicInteger();
+        HttpServer elsewhere = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        elsewhere.createContext("/", exchange -> {
+            try (exchange) {
+                calls.incrementAndGet();
+                exchange.sendResponseHeaders(200, -1);
+            }
+        });
+        elsewhere.start();
+        try {
+            Path file = directory.resolve("curious.xml");
+            String address = "http://127.0.0.1:" + elsewhere.getAddress().getPort() + "/any.dtd";
+            Files.writeString(
+                    file,
+                    Files.readString(SAMPLES.resolve("valid/taf.wagon-movement-1.0.xml"))
+                            .replaceFirst("\\?>", "?><!DOCTYPE WagonMovementMessage SYSTEM \"" + address + "\">"));
+            workList(List.of(file));
+            execute(Map.of(), "classify", uri("work.json"), uri("classified.json"));
+            assertThat(execute(Map.of(), "validate", uri("classified.json"), uri("validated.json")))
+                    .isZero();
+        } finally {
+            elsewhere.stop(0);
+        }
+        assertThat(calls).hasValue(0);
+        JsonNode found = findings("validated.json").get("curious.xml");
+        assertThat(found.path("reason").asText()).isEqualTo("MALFORMED");
+        assertThat(found.path("detail").asText()).contains("found: DTD");
+    }
+
     @Test
     void nothingToDoHasItsOwnExitCode() throws IOException {
         workList(List.of());
@@ -244,6 +277,44 @@ class IngestCliTest {
         } finally {
             s3.stop(0);
         }
+    }
+
+    /** What the program writes to stderr when it runs as a process of its own, as in the container. */
+    private String logs(String format) throws IOException, InterruptedException {
+        workList(samples("valid"));
+        Path logs = directory.resolve("logs.txt");
+        ProcessBuilder program = new ProcessBuilder(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-cp",
+                        System.getProperty("java.class.path"),
+                        Main.class.getName(),
+                        "classify",
+                        "--run-id=dag/run/task/1",
+                        "--params={\"work\": \"%s\", \"out\": \"%s\"}".formatted(uri("work.json"), uri("out.json")))
+                .redirectError(logs.toFile());
+        program.environment().put("RAILYARD_LOG_FORMAT", format);
+        Process process = program.start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(process.waitFor()).isZero();
+        // stdout belongs to the result, whatever the logging library wants to tell us.
+        assertThat(output.lines()).singleElement().asString().startsWith("{\"status\":\"OK\"");
+        return Files.readString(logs);
+    }
+
+    @Test
+    void logsForPeople() throws IOException, InterruptedException {
+        assertThat(logs("text"))
+                .contains("INFO  Main - classify for dag/run/task/1, with", "INFO  Main - 4 files after");
+    }
+
+    @Test
+    void logsForALogCollector() throws IOException, InterruptedException {
+        List<String> lines = logs("json").lines().toList();
+        assertThat(lines).hasSizeGreaterThan(1).allSatisfy(line -> {
+            JsonNode entry = JSON.readTree(line);
+            assertThat(entry.at("/mdc/run").asText()).isEqualTo("dag/run/task/1");
+            assertThat(entry.path("formattedMessage").asText()).isNotEmpty();
+        });
     }
 
     @Test

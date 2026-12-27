@@ -19,6 +19,7 @@ class RemoteFilesSensor(BaseSensorOperator):  # type: ignore[misc]
         self.source = source
 
     def execute(self, context: Any) -> None:
+        """Hands over to the triggerer at once, and frees the worker."""
         self.defer(
             trigger=StableRemoteFileTrigger(
                 self.source.model_dump(mode="json"), self.poke_interval
@@ -28,6 +29,8 @@ class RemoteFilesSensor(BaseSensorOperator):  # type: ignore[misc]
         )
 
     def execute_complete(self, context: Any, event: dict[str, Any]) -> list[dict[str, Any]]:
+        """Back from the triggerer, with the files."""
         for marker in event["orphan_markers"]:
             self.log.warning("%s: the marker %s has no file", self.source.name, marker)
+        self.log.info("%s: %s complete files", self.source.name, len(event["files"]))
         return list(event["files"])

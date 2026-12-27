@@ -23,6 +23,13 @@ Ports listen on 127.0.0.1 only. Change them in `.env`.
 2. In Airflow, open the latest `ry01_signal_check` run. A red `check_*` task names the system that is down.
 3. Is a DAG missing? Look for import errors in the Airflow UI, or run `just test-py`.
 
+**What has happened in a run?** Open the task in Airflow and its log. The first lines of a job name its parameters, the last one
+says how much it has read, written and refused, and in between is one line for every table, with the time it took. `WARN` means
+that something was left out, with the reason. In numbers: `SELECT * FROM ops.job_runs ORDER BY finished_at DESC`.
+
+**Logs for a log collector?** Set `RAILYARD_LOG_FORMAT=json` in `.env`, then `just up`. Every line of a job then has the id of its
+run (`dag/run/task/try`). The logs of the other services: `just logs <service>`.
+
 | Symptom | Cause and fix |
 |---|---|
 | `run "just init" first` | There is no `.env`. Run `just init` |
@@ -42,6 +49,7 @@ Ports listen on 127.0.0.1 only. Change them in `.env`.
 | `publish` fails: *not an ancestor* | Something else has changed the table since the draft was made. Clear the run from its first job |
 | `ry14` always skips itself | No loaded wagon is on its way at this moment. Simulated days are in the past: use *Moment of the forecast*, or `just live` |
 | `load_consignments` fails: *relation "tms.consignment" does not exist* | Your legacy database is older than Phase 5. Play any scenario once (`ry03`), which creates what is missing |
+| `ry11`: *the broker has lost messages* | Kafka has started with an older disk. New messages now get offsets that old ones had, so nobody can tell them apart. Create the topic again, which gives it a new id: `docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --delete --topic train-running.v1`, then `docker compose --profile streaming up kafka-init`. Ask the sender to repeat what came since the loss, for simulated days with `ry03` |
 | `ry16`: *has changed in the meantime* | Another DAG has written to the table while the past was worked out. Run it again |
 | `ry16` undo: *has been written since*, or *has expired* | The old state would undo the work of others, or is older than seven days. Reprocess the days again instead |
 | `ry18` skips itself | There were no figures for a week, so there is nothing to report. For simulated days, use *Report of this working day* |
@@ -50,6 +58,7 @@ Ports listen on 127.0.0.1 only. Change them in `.env`.
 | Dashboards show wrong or old figures, gold is right | They are copies. Trigger `ry12` or `ry13` with *Days to compute again* |
 | An alarm of `ry15` every twelve hours | It is still true. Repair the cause, or correct the expectation in `airflow/dags/config/slos.yaml`. After a simulated scenario nothing new arrives, so the data gets old: pause `ry15` if that bothers you |
 | `run "just init" again` | A new version needs new passwords. `just init` adds them and leaves the others alone |
+| `marquez` does not start: *password authentication failed* | Its database is older than its password. It only holds the lineage, which fills up again: `docker compose --profile lineage rm -sf marquez-db`, `docker volume rm railyard_marquez-db`, `just up-all` |
 | A job fails with exit code 137 | The container ran out of memory: raise `mem_limit` in `task_groups/ingest.py`, or give WSL more memory |
 | `lake-check` fails on a stack you have played with | It expects only the golden scenario for its days. `just scenario` and `just chaos` bring their own stack. For `just e2e`: `just reset` (**deletes all data**), `just up` |
 | `just scenario`, `chaos` or `volume` has failed | Its stack is still there: `docker compose -p railyard-<name> logs <service>`. The next attempt starts with an empty one. To remove it: `docker compose -p railyard-<name> down --volumes` |

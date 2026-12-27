@@ -36,6 +36,7 @@ final class FleetFeed {
 
     private FleetFeed() {}
 
+    /** Everything that is written to the database, in the order in which it happens. */
     static List<RowChange> changes(World world) {
         Rng rng = Rng.of(world.seed(), "fleet-changes");
         Instant start = world.at(0, 0);

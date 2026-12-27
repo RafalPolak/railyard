@@ -1,0 +1,29 @@
+# As in the image (marquez.dev.yml), but with a password of our own: the one there is the same for everybody.
+server:
+  applicationConnectors:
+    - type: http
+      port: 5000
+      httpCompliance: RFC7230_LEGACY
+  adminConnectors:
+    - type: http
+      port: 5001
+
+db:
+  driverClass: org.postgresql.Driver
+  url: jdbc:postgresql://${POSTGRES_HOST}:5432/marquez
+  user: marquez
+  password: ${POSTGRES_PASSWORD}
+
+migrateOnStartup: true
+
+graphql:
+  enabled: true
+
+logging:
+  level: INFO
+  appenders:
+    - type: console
+
+# The full-text search would need an OpenSearch of its own.
+search:
+  enabled: false

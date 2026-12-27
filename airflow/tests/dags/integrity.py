@@ -31,6 +31,9 @@ def dag_violations(dag, pools=("default_pool",)) -> list[str]:
     if dag.catchup and dag.dag_id not in CATCHUP_ALLOWED:
         found.append("catchup is only for allow-listed interval DAGs")
     for task in dag.tasks:
+        # The docstring of the function, or doc_md. Airflow shows it next to the task.
+        if not (task.doc_md or "").strip():
+            found.append(f"{task.task_id}: needs a docstring or doc_md")
         if task.owner in ("", "airflow"):
             found.append(f"{task.task_id}: needs an owner")
         if task.retries < 1:

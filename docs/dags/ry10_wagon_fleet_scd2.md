@@ -15,7 +15,8 @@ read_consignment_watermark → load_consignments → commit_consignment_watermar
 | `reconcile_deletes` | A deleted row leaves no trace, so all wagon numbers are compared: on Sundays at 03:00 UTC, or when you trigger the DAG with *Look for deleted wagons* |
 
 **Consignment notes** say where a loaded wagon has to go. They come from the same database into `silver.consignment`, with a
-watermark of their own. The arrival forecast (`ry14`) needs them.
+watermark of their own. The arrival forecast (`ry14`) needs them. On a brand-new stack they wait until `ry02` has loaded the
+places: until then `load_consignments` is skipped.
 
 **Reading the table.** One row per version. `is_current` marks the version without an end. A wagon that has disappeared
 has a current version with `is_deleted`.

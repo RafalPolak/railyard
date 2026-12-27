@@ -17,6 +17,7 @@ final class Csv {
         row((Object[]) header);
     }
 
+    /** Adds a line. A value that would need quoting is a mistake of whoever has called this. */
     Csv row(Object... values) {
         String[] cells = Arrays.stream(values).map(String::valueOf).toArray(String[]::new);
         for (String cell : cells) {
@@ -34,6 +35,7 @@ final class Csv {
         return rows;
     }
 
+    /** The file, in the encoding that was agreed with its reader. */
     byte[] bytes(Charset charset) {
         return text.toString().getBytes(charset);
     }

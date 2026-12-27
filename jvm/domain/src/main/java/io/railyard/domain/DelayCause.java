@@ -5,6 +5,7 @@ import java.util.Arrays;
 /** A two-digit delay cause. The first digit is the group, in the style of UIC leaflet 450-2. */
 public record DelayCause(String code) {
 
+    /** What the causes of a group have in common is who can do something about them. */
     public enum Group {
         OPERATIONS("1"),
         INFRASTRUCTURE("23"),
@@ -26,10 +27,12 @@ public record DelayCause(String code) {
         }
     }
 
+    /** The same for data from outside, where a mistake is a value and not an exception. */
     public static Validation<DataError, DelayCause> validate(String text) {
         return DataError.check(DataError.Reason.INVALID_DELAY_CAUSE, () -> new DelayCause(text));
     }
 
+    /** The group that the first digit stands for. */
     public Group group() {
         return Arrays.stream(Group.values())
                 .filter(group -> group.firstDigits.contains(code.substring(0, 1)))

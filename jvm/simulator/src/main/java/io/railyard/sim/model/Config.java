@@ -19,6 +19,7 @@ final class Config {
 
     private Config() {}
 
+    /** A file that is part of the program, so if it is missing or broken, nothing else can work. */
     static JsonNode read(String name) {
         try (InputStream stream = Config.class.getResourceAsStream("/sim/" + name)) {
             return YAML.readTree(stream);

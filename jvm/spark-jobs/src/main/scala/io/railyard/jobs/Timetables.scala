@@ -106,6 +106,9 @@ object ScheduleEffective extends SparkJob {
       day <- 1L to first.until(last, ChronoUnit.DAYS) + HorizonDays
     } yield first.plusDays(day)
     records.unpersist()
+    log.info(
+      s"${files.size} new files change ${dates.headOption.fold("no day")(day => s"$day to ${dates.last}")}"
+    )
     rebuild(context, dates)
   }
 
@@ -167,6 +170,7 @@ object ScheduleEffective extends SparkJob {
     "stops"
   )
 
+  /** The stops of one train in our own places and in UTC, or the code that nobody knows. */
   private[jobs] def trip(train: Train, crosswalk: Map[(String, String), Place]): Outcome[Trip] = {
     val places = train.stops.map(stop => crosswalk.get(("TIPLOC", stop.tiploc)))
     val unknown = train.stops.zip(places).collect { case (stop, None) => stop.tiploc }

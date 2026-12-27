@@ -7,17 +7,24 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
 import org.apache.spark.sql.{Column, DataFrame}
 import org.apache.spark.sql.functions
 import org.apache.spark.sql.functions._
+import org.slf4j.LoggerFactory
 
 /** How bad it is when a check fails. */
 sealed abstract class Severity(val name: String)
 
+/** The three levels, with the names that the rules and the warehouse use. */
 object Severity {
 
   /** Stops the pipeline: nobody downstream should see this data. */
   case object Blocking extends Severity("BLOCKING")
+
+  /** Somebody should look at it, but the data may be used. */
   case object Warn extends Severity("WARN")
+
+  /** Worth counting, not worth a mail. */
   case object Info extends Severity("INFO")
 
+  /** From its name in a rule. */
   def of(name: String): Severity =
     List(Blocking, Warn, Info)
       .find(_.name == name)
@@ -27,14 +34,23 @@ object Severity {
 /** A statement about a dataset. Each one counts the rows that break it. */
 sealed trait Check
 
+/** The kinds of checks. In a rule, `type` names one of them. */
 object Check {
+
+  /** The column has a value. */
   final case class NotNull(column: String) extends Check
 
-  /** @param where
+  /** No two rows have the same values in these columns.
+    *
+    * @param where
     *   an SQL condition, to look only at some of the rows
     */
   final case class Unique(columns: Seq[String], where: Option[String] = None) extends Check
+
+  /** Both ends belong to the range. */
   final case class InRange(column: String, min: Double, max: Double) extends Check
+
+  /** The regular expression is found somewhere in the value. Use ^ and $ for all of it. */
   final case class Matches(column: String, regex: String) extends Check
 
   /** Every value exists in a table of the reference data. */
@@ -51,11 +67,14 @@ object Check {
   final case class Holds(condition: String) extends Check
 }
 
-/** @param tolerance
+/** One entry of a rules file.
+  *
+  * @param tolerance
   *   the share of rows that may break the check, from 0 to 1
   */
 final case class Rule(name: String, check: Check, severity: Severity, tolerance: Double)
 
+/** What a rule has found. Observed and expected are texts, because that is how people read them. */
 final case class CheckResult(
     dataset: String,
     check: String,
@@ -65,13 +84,17 @@ final case class CheckResult(
     expected: String
 )
 
+/** Reads rules, and applies them. */
 object DataQuality {
+
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
+
+  /** Whether anybody has written down what to expect of this dataset. */
+  def hasRules(dataset: String): Boolean = getClass.getResource(s"/dq/$dataset.yaml") != null
 
   /** Reads the rules of a dataset from `dq/<dataset>.yaml` on the class path. Thresholds are configuration,
     * not code.
     */
-  def hasRules(dataset: String): Boolean = getClass.getResource(s"/dq/$dataset.yaml") != null
-
   def rules(dataset: String): Seq[Rule] = {
     val resource = s"/dq/$dataset.yaml"
     val stream = Option(getClass.getResourceAsStream(resource))
@@ -114,7 +137,7 @@ object DataQuality {
     val total = totals.getLong(0)
     val violations = perRow.zipWithIndex.map { case ((name, _), i) => name -> totals.getLong(i + 1) }.toMap
 
-    rules.map { rule =>
+    val results = rules.map { rule =>
       val broken = violations.getOrElse(rule.name, acrossRows(rows, rule.check, lookup))
       val share = if (total == 0) 0.0 else broken.toDouble / total
       CheckResult(
@@ -126,6 +149,15 @@ object DataQuality {
         expected = if (rule.tolerance == 0) "0 rows" else s"at most ${rule.tolerance * 100} %"
       )
     }
+    val failed = results.filterNot(_.passed)
+    log.info(s"$dataset: ${results.size} checks on $total rows, ${failed.size} failed")
+    failed.foreach { result =>
+      log.warn(
+        s"$dataset: ${result.check} (${result.severity.name}) is broken by ${result.observed}, " +
+          s"expected ${result.expected}"
+      )
+    }
+    results
   }
 
   /** For checks that need only the row itself: true where it breaks the check. NULL breaks only NotNull, the

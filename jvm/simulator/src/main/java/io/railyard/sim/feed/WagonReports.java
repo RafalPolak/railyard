@@ -28,6 +28,7 @@ final class WagonReports {
             Instant eventTime,
             Instant reportedAt) {
 
+        /** How the ground truth names the report if something is wrong with it. */
         String subject() {
             return event.wagon().digits() + " " + event.type() + " " + event.at();
         }

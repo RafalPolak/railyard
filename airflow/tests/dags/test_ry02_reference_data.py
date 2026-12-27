@@ -64,7 +64,7 @@ def run_dag(metadata_db, dagbag, warehouse, registry):
             ftp.return_value.__enter__.return_value = registry
             dag_run = dagbag.dags[DAG_ID].test()
         states = {ti.task_id: str(ti.state) for ti in dag_run.get_task_instances()}
-        return str(dag_run.state), states, s3.return_value.load_bytes
+        return str(dag_run.state), states, s3.return_value.load_file_obj
 
     return run
 
@@ -102,7 +102,7 @@ def test_first_load(run_dag, registry, warehouse):
     # The raw bytes are in the landing zone, where the registry says they are.
     keys = {f"s3://{bucket}/{key}" for (_, key, bucket), _ in landed.call_args_list}
     assert {uri for (uri,) in warehouse("SELECT landing_uri FROM ops.file_registry")} == keys
-    assert {content for (content, *_), _ in landed.call_args_list} == {
+    assert {file.getvalue() for (file, *_), _ in landed.call_args_list} == {
         text.encode() for text in FILES.values()
     }
 

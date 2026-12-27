@@ -1,5 +1,7 @@
 import json
+import re
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -13,6 +15,7 @@ from airflow.sdk import Asset
 from airflow.sdk.exceptions import AirflowException, AirflowFailException
 from docker.errors import APIError
 
+from railyard_airflow import jobs
 from railyard_airflow.operators import job
 from railyard_airflow.operators.job import RailyardJobOperator
 
@@ -229,3 +232,26 @@ def test_the_container_gets_no_rights_that_it_does_not_need(docker_client):
         security_opt=["no-new-privileges:true"],
         pids_limit=2048,
     )
+
+
+def test_every_task_that_runs_a_job_says_what_the_job_does():
+    assert operator().doc_md == jobs.WHAT_IT_DOES["bronze-load"]
+    with pytest.raises(KeyError, match="bronze-laod"):
+        RailyardJobOperator(task_id="t", job="bronze-laod", image_name="x", params_for_job={})
+
+
+def test_the_jobs_are_those_that_exist():
+    """In Java they are commands of the CLI, in Scala objects with a name."""
+    jvm = Path(__file__).parents[3] / "jvm"
+    cli = (jvm / "ingest-cli/src/main/java/io/railyard/ingest/Main.java").read_text("utf-8")
+    spark = (jvm / "spark-jobs/src/main/scala").rglob("*.scala")
+    names = set(re.findall(r'@Command\(name = "([a-z]+)"', cli))
+    for path in spark:
+        names |= set(re.findall(r'override val name = "([a-z0-9-]+)"', path.read_text("utf-8")))
+    assert set(jobs.WHAT_IT_DOES) == names
+
+
+def test_jobs_write_their_logs_as_the_platform_wants_them(monkeypatch):
+    assert run([OK])[0]._private_environment["RAILYARD_LOG_FORMAT"] == "text"
+    monkeypatch.setenv("RAILYARD_LOG_FORMAT", "json")
+    assert run([OK])[0]._private_environment["RAILYARD_LOG_FORMAT"] == "json"

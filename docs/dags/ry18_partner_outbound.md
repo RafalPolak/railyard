@@ -17,7 +17,8 @@ Monday covers everything since Friday 06:00.
 | `package` | A zip with a `manifest.json`: rows and checksum of each file. The same data gives the same bytes |
 | `deliver` | FTP or SFTP, under the name `.part` until it is complete. `ops.delivery_ledger` knows what was sent, so nothing is sent twice |
 
-**Corrections.** If late reports have changed a day, running it again sends a new version with `_R1`, `_R2` and so on.
+**Corrections.** If late reports have changed a day, running it again sends a new version with `_R1`, `_R2` and so on. If a
+correction is taken back, the first content goes out once more as the newest version, so that the last file is always right.
 
 **An old report again.** Trigger the DAG with *Report of this working day*.
 

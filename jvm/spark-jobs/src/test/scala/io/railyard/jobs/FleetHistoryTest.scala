@@ -7,7 +7,8 @@ import scala.jdk.CollectionConverters._
 import io.railyard.jobs.SimulatedFeeds.Clean
 import io.railyard.sim.feed.{FeedItem, Target}
 import io.railyard.sim.publish.Endpoints
-import io.railyard.spark.{JobResult, NoNewData}
+import io.railyard.spark.{JobResult, NoNewData, Reference}
+import org.apache.spark.sql.{DataFrame, SparkSession}
 
 /** The legacy database (H2 with the statements that Postgres gets) to `silver.dim_wagon`. */
 class FleetHistoryTest extends JobSuite {
@@ -277,5 +278,16 @@ class FleetHistoryTest extends JobSuite {
     second.checks.filterNot(_.passed).map(_.check) shouldBe Seq("destination_is_known")
     table("silver.consignment").where("consignment_no = 'CN1' AND destination_id IS NULL").count() shouldBe 1
     table("silver.consignment").count() shouldBe truth.size + 1
+  }
+
+  test("until the master data has arrived, the notes wait for a later run") {
+    write(notes.take(3))
+    val nowhere = new Reference {
+      override def table(spark: SparkSession, name: String): DataFrame = reference(name).where("false")
+    }
+    val early = context().copy(reference = nowhere)
+    val reason = (the[NoNewData] thrownBy ConsignmentsSilver.run(early)).getMessage
+    reason shouldBe "there are no locations yet: run ry02_reference_data"
+    loadNotes().rowsOut shouldBe 3
   }
 }

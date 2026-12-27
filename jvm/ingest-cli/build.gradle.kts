@@ -21,5 +21,5 @@ dependencies {
     }
     implementation(libs.aws.url.connection)
     implementation(libs.slf4j.api)
-    runtimeOnly(libs.slf4j.simple)
+    runtimeOnly(libs.logback)
 }

@@ -20,6 +20,7 @@ import org.xml.sax.SAXException;
  */
 final class Validator {
 
+    /** Records in the file, and how many of them cannot be used. */
     record Counts(long records, long rejects) {}
 
     private final Storage storage;

@@ -81,6 +81,7 @@ def test_dag_rules_catch_a_bad_dag():
         "needs doc_md",
         "needs a static start_date",
         "catchup is only for allow-listed interval DAGs",
+        "t: needs a docstring or doc_md",
         "t: needs an owner",
         "t: pool puddle is not in pools.json",
         "t: needs retries >= 1",
@@ -98,7 +99,11 @@ def test_dag_rules_accept_a_good_dag():
         doc_md="docs",
     ) as good:
         EmptyOperator(
-            task_id="t", owner="railyard", retries=1, execution_timeout=timedelta(minutes=1)
+            task_id="t",
+            doc_md="docs",
+            owner="railyard",
+            retries=1,
+            execution_timeout=timedelta(minutes=1),
         )
     assert integrity.dag_violations(good) == []
 

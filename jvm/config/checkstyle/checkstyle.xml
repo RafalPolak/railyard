@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN" "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<!-- One rule only: whatever others can use is explained. Spotless looks after the format, and the compiler after the rest.
+     The same rule for Python is in ruff.toml, and for Scala in scripts/test_comments.py. -->
+<module name="Checker">
+    <property name="severity" value="error"/>
+    <module name="TreeWalker">
+        <module name="MissingJavadocType">
+            <property name="scope" value="package"/>
+        </module>
+        <module name="MissingJavadocMethod">
+            <property name="scope" value="package"/>
+            <property name="tokens" value="METHOD_DEF"/>
+            <property name="allowedAnnotations" value="Override"/>
+        </module>
+    </module>
+</module>

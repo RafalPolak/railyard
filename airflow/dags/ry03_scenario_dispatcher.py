@@ -27,16 +27,21 @@ from railyard_airflow import notifiers, scenarios, settings
     ),
 )
 def ry03_scenario_dispatcher():
+    """Order, wait, report."""
+
     @task
     def validate_params(params=None, run_id=None) -> dict:
+        """Turns the form into an order for the simulator."""
         return scenarios.build_order(params, run_id)
 
     @task
     def report(summary: dict) -> str:
+        """What was published, in one line."""
         return scenarios.report(summary)
 
     post_scenario = HttpOperator(
         task_id="post_scenario",
+        doc_md="Sends the order. Repeating it is harmless, because its id comes from this run.",
         http_conn_id="sim_admin",
         method="POST",
         endpoint="runs",
@@ -49,6 +54,7 @@ def ry03_scenario_dispatcher():
     )
     wait_until_done = HttpSensor(
         task_id="wait_until_done",
+        doc_md="Asks every few seconds how far the simulator is, without keeping a worker busy.",
         http_conn_id="sim_admin",
         endpoint="runs/{{ ti.xcom_pull(task_ids='post_scenario') }}",
         response_check=scenarios.finished,

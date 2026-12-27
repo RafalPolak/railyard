@@ -20,7 +20,7 @@ dependencies {
     implementation(libs.jackson.yaml)
     implementation(libs.picocli)
     implementation(libs.slf4j.api)
-    runtimeOnly(libs.slf4j.simple)
+    runtimeOnly(libs.logback)
     // One client per kind of remote system
     implementation(libs.commons.net)
     implementation(libs.jsch)

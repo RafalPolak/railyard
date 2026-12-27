@@ -64,7 +64,11 @@ object WagonEta extends SparkJob {
     val running = asTheyRun(promised, passings)
     // On the driver, because the wagons compete for the same trains. A few thousand of them take a second or two.
     val forecast = new Forecast(at, running, promised, handling(events, timetable, places), capacity(events))
-    val rows = forecast.of(wagons.as[WagonOnItsWay].collect().toSeq).toDF().persist()
+    val forecasts = forecast.of(wagons.as[WagonOnItsWay].collect().toSeq)
+    val risks = forecasts.flatMap(_.risk_reason).groupMapReduce(identity)(_ => 1)(_ + _).toSeq.sorted
+    log.info(s"at $at, with the lake of $knownAt: ${forecasts.size} wagons, ${running.size} rides of trains")
+    log.info(s"${risks.map(_._2).sum} wagons at risk ${risks.mkString(" ")}")
+    val rows = forecasts.toDF().persist()
 
     Tables.WagonEta.draft(context.args.branch, rows, $"as_of" === at)
     val news = newlyAtRisk(rows, lake.read(Tables.WagonEta).where($"as_of" < at))

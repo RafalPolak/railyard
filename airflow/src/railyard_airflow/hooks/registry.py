@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
+from railyard_airflow.hooks import stores
 from railyard_airflow.logic.completeness import RemoteFile
+
+log = logging.getLogger(__name__)
 
 #: Columns of a file as jobs see it in a work list.
 WORK_COLUMNS = ("sha256", "uri", "source", "domain", "format", "schema_version")
@@ -76,13 +80,13 @@ JOB_RUN = """
     ON CONFLICT (job_run_id) DO NOTHING
 """
 
+# Repeating a task must not book its checks twice.
 DQ_RESULT = """
     INSERT INTO ops.dq_results
         (job_run_id, dataset, check_name, severity, passed, observed, expected, checked_at)
     VALUES (%s, %s, %s, %s, %s, %s, %s, now())
     ON CONFLICT DO NOTHING
 """
-
 
 WATERMARK = """
     INSERT INTO ops.watermarks (pipeline, value, updated_at, run_id) VALUES (%s, %s, now(), %s)
@@ -92,10 +96,10 @@ WATERMARK = """
 
 
 class Registry:
-    def __init__(self) -> None:
-        from airflow.providers.postgres.hooks.postgres import PostgresHook
+    """The only place that writes these tables. Every method is one transaction and repeatable."""
 
-        self.hook = PostgresHook(postgres_conn_id="warehouse")
+    def __init__(self) -> None:
+        self.hook = stores.warehouse()
 
     def _write(self, statements: Iterable[tuple[str, Sequence[Any]]]) -> None:
         """All statements in one transaction."""
@@ -124,7 +128,9 @@ class Registry:
         """Book deliveries. Returns how many of this run brought a file we did not have."""
         rows = [{**d, "source": source, "dag_id": dag_id, "run_id": run_id} for d in deliveries]
         self._write([(REGISTER, rows), (RECEIPT, rows)])
-        return int(self.hook.get_first(NEW_FILES, (source, run_id))[0])
+        new = int(self.hook.get_first(NEW_FILES, (source, run_id))[0])
+        log.info("%s deliveries booked for %s, %s of them new", len(rows), source, new)
+        return new
 
     # --- Routing and ingestion (ry05 to ry08) --------------------------------------------------
 
@@ -134,13 +140,16 @@ class Registry:
         return [dict(zip(WORK_COLUMNS, row, strict=True)) for row in rows]
 
     def classified(self, files: Sequence[Mapping[str, Any]]) -> None:
+        """These files are on the track of their domain now."""
         self._write([(CLASSIFIED, files)])
 
     def quarantine(self, files: Iterable[Mapping[str, Any]], dag_id: str, run_id: str) -> None:
+        """These files are set aside, with the reason. Nobody takes them again by himself."""
         rows = [{**file, "dag_id": dag_id, "run_id": run_id} for file in files]
         self._write([(QUARANTINE, rows), (QUARANTINED, rows)])
 
     def parsed(self, hashes: Sequence[str]) -> None:
+        """These files are in silver, and have passed the checks there."""
         self._write([(PARSED, [(list(hashes),)])])
 
     # --- Watermarks (ry10, ry11) ---------------------------------------------------------------
@@ -153,13 +162,19 @@ class Registry:
         return dict(row[0]) if row else {}
 
     def save_watermark(self, pipeline: str, value: Mapping[str, Any], run_id: str) -> None:
+        """Call this last: from here on, nobody reads again what lies before the watermark."""
         self._write([(WATERMARK, [(pipeline, json.dumps(value), run_id)])])
+        log.info("the watermark of %s is now %s", pipeline, json.dumps(value))
 
     # --- Jobs ----------------------------------------------------------------------------------
 
     def save_job_run(
         self, job_run_id: str, job: str, exit_code: int, result: Mapping[str, Any] | None
     ) -> None:
+        """Books one attempt of a job, together with its data quality checks.
+
+        :param result: the result line of the job, if it has got that far
+        """
         result = result or {}
         columns = ("rows_in", "rows_out", "rows_rejected", "duration_ms")
         run = (

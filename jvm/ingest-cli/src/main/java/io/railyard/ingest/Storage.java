@@ -16,8 +16,10 @@ import software.amazon.awssdk.services.s3.S3ClientBuilder;
 /** Files by URI. */
 interface Storage extends AutoCloseable {
 
+    /** The content of a file. Whoever opens it has to close it. */
     InputStream open(URI uri) throws IOException;
 
+    /** Creates or replaces a file. */
     void write(URI uri, byte[] content) throws IOException;
 
     @Override

@@ -5,6 +5,7 @@ import json
 import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pendulum
 import pytest
@@ -86,6 +87,14 @@ def test_everybody_gets_a_report_and_nobody_gets_it_twice(
     assert "inbox/railyard_RA_20260330_R1.zip" in server.files
     assert len(warehouse(ledger)) == 6
 
+    # The change was a mistake and is taken back. The partner must not go on believing it.
+    extracts.content = "wagons of "
+    assert deliver(run_dag, 3)[1]["deliver"] == "success"
+    first, last = (server.files[f"inbox/railyard_RA_20260330{v}.zip"][0] for v in ("", "_R2"))
+    assert first == last
+    assert deliver(run_dag, 4)[1]["deliver"] == "skipped"
+    assert len(warehouse(ledger)) == 9
+
 
 def test_the_package_explains_itself(s3):
     partner = CONFIG.partners[0]
@@ -113,8 +122,19 @@ def test_waiting_for_the_figures(warehouse, figures):
     assert outbound.completeness(end).is_done
 
 
+def test_the_period_is_that_of_the_run_or_of_a_day_that_somebody_names(dagbag):
+    timetable = dagbag.dags[OUTBOUND].timetable
+    run = SimpleNamespace(data_interval_start=MORNING.subtract(days=3), data_interval_end=MORNING)
+    assert outbound.period(timetable, None, run)["end"] == MORNING.isoformat()
+    # Six o'clock in Warsaw, before and after the clocks have changed
+    assert outbound.period(timetable, MONDAY, run) == {
+        "start": "2026-03-27T05:00:00+00:00",
+        "end": "2026-03-30T04:00:00+00:00",
+    }
+
+
 def test_no_trains_no_report(run_dag, containers, warehouse):
-    state, tasks = deliver(run_dag, 3)
+    state, tasks = deliver(run_dag, 5)
     assert (state, tasks["figures_are_complete"]) == ("success", "skipped")
     assert containers.runs == []
 

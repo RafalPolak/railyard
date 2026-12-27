@@ -29,6 +29,8 @@ dependencies {
         // Its publishers are not needed, and their Kafka client would replace libraries of Spark
         exclude(group = "org.apache.kafka")
         exclude(group = "software.amazon.awssdk")
+        // Spark brings Log4j
+        exclude(group = "ch.qos.logback")
     }
     testImplementation(enforcedPlatform("com.fasterxml.jackson:jackson-bom:${libs.versions.spark.jackson.get()}"))
     testImplementation(libs.scalacheck)

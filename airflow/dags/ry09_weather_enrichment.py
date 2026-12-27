@@ -28,12 +28,14 @@ from railyard_airflow.task_groups.ingest import SPARK
     ),
 )
 def ry09_weather_enrichment():
+    """One question per location, and one load for all answers."""
     # A short circuit skips everything behind it, also the task that runs whatever happened before.
     locations_to_fetch = task.short_circuit(task_id="locations_to_fetch")(weather.locations)
 
     @task(
         pool="weather_api",
         map_index_template="{{ map_label }}",
+        doc_md="Asks for the hour of this run at one location, and keeps the raw answer.",
         retries=5,
         retry_delay=timedelta(seconds=5),
     )
@@ -45,6 +47,7 @@ def ry09_weather_enrichment():
 
     @task(trigger_rule="all_done")
     def check_partial_success(places: list[dict] | None, ti=None, dag_run=None) -> str:
+        """Are there enough answers to go on? One in ten may be missing."""
         # Only the answers of the mapped tasks that worked are there.
         answers = ti.xcom_pull(task_ids="fetch_weather") or []
         return weather.work_list(places, answers, dag_run)

@@ -6,25 +6,17 @@ from datetime import timedelta
 from pathlib import Path
 
 import pendulum
-from airflow.providers.docker.operators.docker import DockerOperator
 from airflow.sdk import CronTriggerTimetable, Param, dag, task
 
-from railyard_airflow import maintenance, notifiers, settings
+from railyard_airflow import jobs, maintenance, notifiers, settings
 from railyard_airflow.logic import retention, sources
+from railyard_airflow.operators.airflow_cli import AirflowCliOperator
 from railyard_airflow.operators.job import RailyardJobOperator
 from railyard_airflow.task_groups.ingest import SPARK
 
 CONFIG = Path(__file__).parent / "config"
 RULES = retention.load(CONFIG / "retention.yaml")
 ARCHIVES = [s for s in sources.load(CONFIG / "sources.yaml") if s.post_action == "archive"]
-
-
-class CleanAirflowDatabase(DockerOperator):
-    """`airflow db clean` in a container: tasks have no access to Airflow's own database."""
-
-    def execute(self, context):
-        self._private_environment = maintenance.airflow_database()
-        return super().execute(context)
 
 
 @dag(
@@ -50,27 +42,33 @@ class CleanAirflowDatabase(DockerOperator):
     ),
 )
 def ry17_lakehouse_maintenance():
+    """Five kinds of cleaning that have nothing to do with each other."""
+
     @task
     def list_tables(params=None, dag_run=None) -> list[dict]:
+        """Asks the catalog for all tables of the lake, and says what to do with each."""
         thoroughly = params["thoroughly"] or dag_run.run_after.weekday() == retention.SUNDAY
         return RULES.lake.orders(maintenance.lake_tables(), thoroughly)
 
     @task
     def clean_landing() -> dict:
+        """Deletes files from the landing zone that were kept long enough."""
         return maintenance.clean_landing(RULES.landing)
 
-    @task
+    @task(doc_md="Deletes old files from the archive folders on one partner's server.")
     def clean_archive(name: str) -> int:
         source = next(source for source in ARCHIVES if source.name == name)
         return maintenance.clean_archive(source, RULES.remote_archive_days)
 
     @task
     def clean_warehouse() -> dict:
+        """Deletes old rows of the books, and gives Postgres fresh statistics."""
         return maintenance.clean_warehouse(RULES.warehouse)
 
     RailyardJobOperator.partial(
         task_id="maintain_table",
         job="maintain-table",
+        doc_md=jobs.WHAT_IT_DOES["maintain-table"],
         map_index_template="{{ task.params_for_job['table'] }}",
         **(SPARK | {"pool": "maintenance"}),
     ).expand(params_for_job=list_tables())
@@ -79,14 +77,14 @@ def ry17_lakehouse_maintenance():
         name=[source.name for source in ARCHIVES]
     )
     clean_warehouse()
-    CleanAirflowDatabase(
+    AirflowCliOperator(
         task_id="clean_airflow_database",
+        doc_md="Deletes old runs, task instances and logs from Airflow's own database.",
         command=[
             *("airflow", "db", "clean", "--yes", "--skip-archive"),
             "--clean-before-timestamp",
             f"{{{{ dag_run.run_after - macros.timedelta(days={RULES.airflow_runs_days}) }}}}",
         ],
-        **maintenance.container(),
     )
 
 

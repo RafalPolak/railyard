@@ -22,11 +22,13 @@ final class Classifier {
     /** Enough for the longest header, and little to download. */
     static final int HEAD_BYTES = 4096;
 
+    /** What a file is. The version comes from the file itself, if the format has one. */
     record Classification(Format format, String schemaVersion) {}
 
     /** What the start of a file looks like. Latin-1 maps every byte to a character, so this never fails. */
     private record Head(String text) {
 
+        /** Empty if the file has none. */
         String firstLine() {
             return text.lines().findFirst().orElse("");
         }

@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-24 with the defaults of §17. Phases 0 to 5 are implemented; what they changed is marked *(Phase 0)* to *(Phase 5)* |
+| **Status** | Accepted on 2026-12-24 with the defaults of §17. All phases are implemented; what they changed is marked *(Phase 0)* to *(Phase 6)*, and what a review of everything changed afterwards is marked *(review)*. [What was planned and not built](#19-what-was-planned-and-not-built) |
 | **Date** | 2026-12-18 |
 | **Scope** | Batch and micro-batch data platform for rail freight data (timetables, wagon movements, train running, delays) |
 | **Stack** | Apache Airflow 3.4 · Java 21 · Scala 2.13 / Apache Spark 4.1 · Apache Iceberg · FTP/SFTP · Kafka · PostgreSQL · Docker Compose |
@@ -31,8 +31,10 @@
 15. [Delivery roadmap](#15-delivery-roadmap)
 16. [Risks and mitigations](#16-risks-and-mitigations)
 17. [Decisions needed (with recommended defaults)](#17-decisions-needed-with-recommended-defaults)
-18. [Appendix A: pattern catalog](#appendix-a-pattern-catalog)
-19. [Appendix B: glossary](#appendix-b-glossary)
+18. [What a review of everything has changed](#18-what-a-review-of-everything-has-changed)
+19. [What was planned and not built](#19-what-was-planned-and-not-built)
+20. [Appendix A: pattern catalog](#appendix-a-pattern-catalog)
+21. [Appendix B: glossary](#appendix-b-glossary)
 
 ---
 
@@ -126,7 +128,7 @@ Real freight movement data is proprietary, so every feed is produced by the **si
 
 All simulated locations, companies and yards are **fictional**, e.g. "Northgate Yard" and "Eastfield Yard".
 
-*(Phase 1)* `contracts/` describes every simulated feed in machine-readable form, with hand-written valid and invalid samples. The fleet master, weather and RINF contracts follow with their sources in Phase 3.
+*(Phase 1)* `contracts/` describes every simulated feed in machine-readable form, with hand-written valid and invalid samples. The fleet master and the weather followed with their sources in Phase 3.
 
 ### 3.3 Domain pitfalls the design and tests target
 
@@ -220,7 +222,7 @@ flowchart LR
 
 | Concern | Choice | Why | Alternatives considered |
 |---|---|---|---|
-| Orchestration | **Apache Airflow 3.x**, LocalExecutor by default, CeleryExecutor via profile | Assets and asset expressions, event-driven scheduling, DAG versioning, Task SDK isolation, deferrable operators | Dagster, Prefect |
+| Orchestration | **Apache Airflow 3.x**, LocalExecutor | Assets and asset expressions, event-driven scheduling, DAG versioning, Task SDK isolation, deferrable operators | Dagster, Prefect |
 | Batch compute | **Apache Spark 4.x, Scala 2.13**, `local[*]` inside a container per task | Scala requirement; best Iceberg integration; same code scales to a cluster | Flink, plain Scala with fs2 |
 | Parsing, CLI, simulator | **Java 21 LTS**: picocli, StAX, Jackson | Streaming XML; records and sealed types for a precise domain model; fast-starting CLI | Scala everywhere |
 | Table format | **Apache Iceberg** with a JDBC catalog on Postgres | ACID, MERGE, **branches for Write-Audit-Publish**, time travel for reproducible runs, schema evolution | Delta Lake, Hudi, plain Parquet |
@@ -259,7 +261,7 @@ The Spark 3.5 fallback was not needed.
 
 | ADR | Decision |
 |---|---|
-| 0001 | Airflow 3, LocalExecutor by default, Celery optional |
+| 0001 | Airflow 3, LocalExecutor |
 | 0002 | Compute runs in containers via DockerOperator + socket proxy (KubernetesPodOperator in production) |
 | 0003 | Medallion zones on Iceberg with JDBC catalog |
 | 0004 | SeaweedFS as the S3-compatible store |
@@ -278,6 +280,7 @@ The Spark 3.5 fallback was not needed.
 | 0017 | Forecasts read the lake as it was, and let wagons compete for trains *(Phase 5)* |
 | 0018 | An outage of a minute costs no run, and tests cause outages to prove it *(Phase 6)* |
 | 0019 | Everything is pinned, one scanner looks at the finished images *(Phase 6)* |
+| 0020 | One line per decision in the log, one sentence per name in the code *(review)* |
 
 ---
 
@@ -297,6 +300,8 @@ FTP has no transactions, so the receiving process must make it safe:
 5. **Post-process remote.** Move the file to `/archive/YYYY/MM/DD/` or leave it, per source. The registry is the source of truth either way.
 6. **Signal.** Emit asset event `landing.inbox` with `extra={"source": …, "file_ids": […]}`.
 
+*(review)* A file that has another size than in the listing has been replaced while we read it, so it is left for the next run. And only what still looks as it did in the listing is archived, or a new version would disappear unread.
+
 Retries are safe: the landing key is content-addressed, so a retried upload writes the same bytes to the same key, and registration happens only after the upload succeeds.
 
 Operational details: passive FTP with a fixed passive port range published by Compose; optional FTPS; a **pool per remote server** sized to its connection limit.
@@ -305,7 +310,7 @@ Operational details: passive FTP with a fixed passive port range published by Co
 
 | Source | Pattern | Details |
 |---|---|---|
-| **Kafka** | Micro-batches of offsets *(Phase 3)* | The DAG commits the offsets after silver has worked, and messages are recognised by their offset: exactly-once effect without a streaming checkpoint (ADR-0014). JSON messages carry a schema-version header and are upcast v1 → v2. Poison messages go to `train-running.dlq`. |
+| **Kafka** | Micro-batches of offsets *(Phase 3)* | The DAG commits the offsets after silver has worked, and messages are recognised by their offset: exactly-once effect without a streaming checkpoint (ADR-0014). JSON messages carry a schema-version header and are upcast v1 → v2. Poison messages go to `train-running.dlq`, also those without any content. If the broker has lost messages, the job stops: new ones would get offsets that we believe to have read *(review)*. |
 | **Legacy DB** | High-watermark incremental extract | Watermark `updated_at` with a 5-minute overlap window *(Phase 3: the overlap makes the id unnecessary)*, then dedup, to cover in-flight transactions and clock skew. Weekly full key snapshot reconciles hard deletes. Upgrade path: Debezium CDC. |
 | **HTTP APIs** | Resilient pull | Timeouts, exponential backoff, a rate-limit pool, and the raw response stored in landing so it can be replayed. WireMock serves recorded responses in offline and CI mode. |
 | **Object storage drop** (optional) | Same receiving pipeline | Deferrable S3 key sensor → the same register/manifest flow. |
@@ -360,7 +365,7 @@ Buckets are split by access policy: receivers write only to landing, jobs write 
 | `job_runs` | One row per JVM job execution: run id, job, rows in/out/rejected, exit code, result JSON, duration |
 | `dq_results` | Each data-quality check: dataset, check, severity, observed, expected, status |
 | `alert_state` | Alert dedup and cooldown |
-| `delivery_ledger` | Outbound deliveries, so delivery is idempotent |
+| `delivery_ledger` | Outbound deliveries, one row per version, so delivery is idempotent |
 | `health_check` | Results of `ry01_signal_check` |
 | `reprocessing_log` | Audit trail of `ry16` requests |
 
@@ -544,15 +549,16 @@ DAG files only wire tasks together. All logic lives in an installable, independe
 ```
 airflow/src/railyard_airflow/
 ├── assets.py            # single source of truth for every Asset (name + URI)
-├── settings.py          # typed config (pydantic) from dags/config/*.yaml, cached at parse time
-├── hooks/               # ObjectStoreHook, RegistryHook (ops.*), RemoteTransferHook (FTP/SFTP + completeness + streaming sha256)
-├── operators/           # RailyardJobOperator (DockerOperator subclass implementing the job contract)
+├── jobs.py              # every job that a DAG can start, and what it does in one sentence (review)
+├── settings.py          # settings of the deployment, from the environment
+├── <topic>.py           # the logic of one DAG each: receiving, routing, gold, sentinel, outbound, ...
+├── timetables.py        # FreightWorkingDayTimetable (registered in airflow/plugins)
+├── mails.py, notifiers.py  # mails that tasks send, and mails about runs that fail or are late
+├── hooks/               # stores (warehouse, S3), landing, registry (ops.*), remote (FTP/SFTP)
+├── operators/           # RailyardJobOperator (job contract), AirflowCliOperator, both on LockedDockerOperator
 ├── triggers/            # StableRemoteFileTrigger (async, deferrable)
-├── task_groups/         # ingest_pipeline(domain), wap_publish(tables)
-├── factory/             # receiving_dag_factory(source_cfg)
-├── timetables/          # FreightWorkingDayTimetable (+ plugin registration)
-├── notifiers/           # alert formatting on top of the SMTP notifier
-└── logic/               # pure functions: interval maths, classification routing, SLO evaluation, ...
+├── task_groups/         # ingest_pipeline(domain)
+└── logic/               # pure functions and typed configuration (pydantic, dags/config/*.yaml): completeness, SLOs, ...
 ```
 
 **`RailyardJobOperator`** wraps DockerOperator with project defaults:
@@ -615,6 +621,7 @@ Every DAG:
 - has `owner`, a `tier:N` tag and a `domain:*` tag, and a `doc_md` loaded from `docs/dags/<dag_id>.md`;
 - has a static `start_date`, an explicit `catchup` (true only for allow-listed interval DAGs) and `max_active_runs` set;
 - sets `retries ≥ 1` and `execution_timeout` on every task (ops checks are allow-listed);
+- explains every task: the docstring of its function or `doc_md`, which Airflow shows next to it *(review)*;
 - has a `dag_id` equal to its file name stem;
 - contains no `datetime.now()` / `time.time()` and no top-level `Variable.get` or connection access (AST check);
 - references only assets that exist in `assets.py` and pools that exist in `pools.json`.
@@ -1075,8 +1082,8 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 
 | Domain | Allowed lateness | Within window | Beyond window |
 |---|---|---|---|
-| Wagon events | 7 days | Recompute affected dates (silver → gold through asset extras) | `LATE_BEYOND_WINDOW` quarantine → ry16 replay |
-| Train running | 48 h (stream watermark) | Event-time dedup | Quarantine → ry16 |
+| Wagon events | 7 days | Recompute affected dates (silver → gold through asset extras) | `LATE_BEYOND_WINDOW` in the rejects; any reprocessing with ry16 takes them *(review: until then it refused them again)* |
+| Train running | Any *(Phase 3)* | The affected days are computed again from all their messages (ADR-0014) | — |
 | Delay reports | Restatements to T+7 | New version supersedes | Accepted as a version and flagged |
 | Fleet master | n/a | Watermark + overlap | Weekly reconciliation |
 
@@ -1099,7 +1106,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 
 ### 10.5 Observability
 
-- **Logs:** JVM jobs log JSON (log4j2 `JsonTemplateLayout`) with MDC fields `dag_id, run_id, task_id, try_number, job`. DockerOperator streams container output into Airflow task logs. Python uses structured logging.
+- **Logs** *(review, ADR-0020)*: every decision with its reason, and every change that others can see. Jobs write text for people or JSON for a log collector (`RAILYARD_LOG_FORMAT`), with the id of the job run on each line. They end in the task log of Airflow, which is JSON itself.
 - **Metrics:** Airflow → OpenTelemetry → Prometheus, with nothing in between *(Phase 4, ADR-0015)*. Job metrics (rows in/out/rejected, duration) come from the result JSON into `ops.job_runs`, which Grafana reads directly. That is simpler than a Pushgateway.
 - **Lineage:** jobs name the tables they read and write in their result line, and `RailyardJobOperator` sends that to Marquez *(Phase 4, ADR-0015)*. Table level, not columns.
 - **Dashboards** (provisioned as code):
@@ -1110,18 +1117,19 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 
 ### 10.6 Security
 
-- No secrets in git: `.env.example` only, `gitleaks` in pre-commit and CI.
+- [What is protected and what is not](security.md) *(review)*.
+- No secrets in git: `.env.example` only, `gitleaks` in pre-commit and CI. `zizmor` looks at the workflows *(review)*.
 - DockerOperator talks to **docker-socket-proxy**, which allows only the API endpoints it needs. No container mounts the raw socket. Production replaces this with KubernetesPodOperator and namespaced RBAC.
-- All services run with `no-new-privileges`. Custom images and job containers run as non-root and without Linux capabilities, job containers with memory and process limits *(Phase 6)*. Root file systems stay writable, because Spark spills to disk.
+- All services run with `no-new-privileges`, and most without Linux capabilities *(review: ours alone before)*. Custom images and job containers also run as non-root, job containers with memory and process limits *(Phase 6)*. Root file systems stay writable, because Spark spills to disk.
 - All images are pinned by digest and all actions by commit; Trivy scans the finished images and writes a CycloneDX SBOM for each; Renovate proposes updates *(Phase 6, ADR-0019)*.
 - Airflow: SimpleAuthManager locally; FAB or OIDC (Keycloak) in production. Fernet key and JWT secret are generated by `just init`.
 - Network segmentation in Compose: a `sources` network (FTP, SFTP, Kafka, TMS) and a `platform` network. *(Phase 3)* Job containers join a network of their own, `jobs`, with the lake, the warehouse and the two sources they read directly. A job gets the password of a source only if it names the source.
 
 ### 10.7 Configuration
 
-- 12-factor layering: `defaults.yaml` → `env/{local,ci,prod}.yaml` → environment variables.
-- Typed config everywhere: pydantic (Python), PureConfig (Scala), records with validation (Java).
-- Feature switches for optional sources (`LIVE_WEATHER=false`, `STREAMING_ENABLED=true`).
+- What differs between machines comes from environment variables, with defaults in `compose.yaml`. What describes the business is in YAML files next to the code that uses it: `dags/config`, `dq/`, `sim/`.
+- Every such file is checked when it is read: pydantic (Python), records with validation (Java), typed rules (Scala). An unknown key is an error.
+- One switch for an optional part: `RAILYARD_STREAMING_ENABLED`. Live weather is another connection, not a switch.
 
 ---
 
@@ -1196,13 +1204,11 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 | `streaming` | `kafka` (KRaft), `kafka-init`¹ (topics) | +0.4 GB measured |
 | `observability` | `prometheus`, `grafana` | +0.5 GB |
 | `lineage` | `marquez`, `marquez-db`, `marquez-web` | +1 GB |
-| `celery` | `valkey`, `airflow-worker` ×2, `flower` | +1.5 GB |
-| `spark-cluster` | `spark-master`, `spark-worker` ×2 (alternative to local mode) | +3 GB |
-| `build` | `ingest-cli`, `spark-jobs` image builds (never long-running) | — |
+| `e2e` | The containers of the end-to-end tests, never started by themselves | — |
 
 ¹ one-shot init container. Each needs a dependant with `depends_on: condition: service_completed_successfully`; without one, `docker compose up --wait` reports it as a failure *(Phase 0)*.
 
-`just up` starts core + streaming. `just up-all` starts everything except `celery` and `spark-cluster`.
+`just up` starts core + streaming. `just up-all` starts everything.
 
 ### 12.2 Practices
 
@@ -1218,7 +1224,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 - Your machine runs **Rancher Desktop** with the WSL2 backend; everything here is verified on it *(Phase 0)*. Docker Desktop should work the same way. WSL2 needs ≥ 10 GB RAM once the Spark jobs arrive.
 - For bind-mount performance, consider cloning the repository inside the WSL2 filesystem. The Windows path works but DAG reloads are slower.
 - `.gitattributes`: `* text=auto eol=lf`, with explicit `eol=lf` for `*.sh`, `Dockerfile` and `*.yaml`, so containers never see CRLF scripts.
-- **Toolchain in containers:** `just build` / `just test` can run Gradle and uv inside builder containers, so the host needs only Docker, Python 3 and `just`. A `.devcontainer/` (JDK 21, Python 3.12, uv, just) gives IDE parity.
+- **Toolchain in containers:** `just build` / `just test` can run Gradle and uv inside builder containers, so the host needs only Docker, Python 3 and `just`.
 
 ---
 
@@ -1230,13 +1236,12 @@ railyard/
 ├── justfile
 ├── .env.example
 ├── .gitattributes  .gitignore  .editorconfig  .pre-commit-config.yaml
-├── .devcontainer/
-├── .github/workflows/             # ci.yml, nightly.yml
+├── .github/                       # workflows: ci.yml, nightly.yml; pull request template
 ├── ruff.toml                      # one Python lint config for the whole repository
 ├── compose.yaml  compose.override.yaml  compose.ci.yaml  compose.tools.yaml
 ├── infra/                         # config mounted into services
-│   ├── ftp/  sftp/  wiremock/mappings/  grafana/{dashboards,provisioning}/
-│   ├── prometheus/  full.env  kafka/  seaweedfs/  airflow/{pools.json}
+│   ├── sftp/  postgres/  wiremock/mappings/  grafana/{dashboards,provisioning}/
+│   ├── prometheus/  marquez/  full.env  airflow/{pools.json}
 ├── airflow/
 │   ├── Dockerfile                 # FROM apache/airflow:<ver>-python3.12 + providers (constraints) + railyard_airflow
 │   ├── pyproject.toml  requirements.txt  requirements-dev.txt
@@ -1244,13 +1249,13 @@ railyard/
 │   │   ├── ry01_signal_check.py … ry18_partner_outbound.py
 │   │   └── config/{sources.yaml, slos.yaml, partners.yaml (with the calendar), retention.yaml}
 │   ├── src/railyard_airflow/      # §8.2
-│   └── tests/{unit,dags,component,integration}/
+│   └── tests/{unit,dags}/
 ├── jvm/
 │   ├── settings.gradle.kts  build.gradle.kts  gradle/libs.versions.toml  gradlew(.bat)
-│   ├── build-logic/               # convention plugins: java-conventions, scala-conventions, spark-job, coverage, docker-image
+│   ├── build-logic/               # convention plugins: java, scala, spark, mutation
 │   ├── domain/  contracts/  parsers/  ingest-cli/  simulator/
 │   ├── spark-common/  spark-jobs/  planner/  db-migrations/
-│   └── config/dq/*.yaml
+│   └── config/checkstyle/         # one rule: everything is explained
 ├── contracts/                     # XSD, JSON Schema, samples (versioned; also packaged by jvm/contracts)
 ├── data/golden/<scenario>/        # small fixtures + expected outputs
 ├── sim/network.yaml  sim/scenarios/*.yaml
@@ -1258,7 +1263,8 @@ railyard/
 ├── spikes/                        # repeatable proofs of the risky integrations
 └── docs/
     ├── PLAN.md                    # this document
-    ├── adr/  architecture/  dags/<dag_id>.md  runbooks/
+    ├── security.md  performance.md
+    ├── adr/  dags/<dag_id>.md  runbooks/
 ```
 
 ---
@@ -1273,8 +1279,7 @@ railyard/
 | `up` / `up-all` / `down` / `reset` | Stack lifecycle |
 | `build` | Gradle build + Jib or Docker image builds + Airflow image |
 | `test`, `test-py`, `test-jvm` | Unit + component tests with coverage gates |
-| `coverage` | Open the merged HTML reports |
-| `lint` / `fmt` | ruff, mypy, spotless (palantir-java-format), scalafmt, scalafix, hadolint, yamllint |
+| `lint` / `fmt` | ruff, mypy, spotless (palantir-java-format, scalafmt), Checkstyle. hadolint, yamllint, actionlint, zizmor and gitleaks run with pre-commit |
 | `sim --scenario=… --days=… --seed=…` | Publish a scenario to the sources |
 | `live --speed=60` | Play a scenario that starts today |
 | `golden` | Accept a changed simulator output |
@@ -1287,7 +1292,7 @@ railyard/
 ### 14.2 Conventions
 
 - Trunk-based development, short-lived branches, Conventional Commits, PR template (tests, coverage, docs, ADR if a decision changed).
-- Pre-commit: ruff (lint + format), mypy, gitleaks, yamllint, hadolint, end-of-file, large-file guard. Gradle format checks run in CI (too slow for a hook).
+- Pre-commit: ruff (lint + format), gitleaks, zizmor, actionlint, yamllint, hadolint, end-of-file, large-file guard. mypy, Gradle and its format checks run in CI (too slow for a hook).
 - Each DAG's `doc_md` is rendered from `docs/dags/<dag_id>.md`, so the docs have a single source.
 
 ### 14.3 CI pipeline (GitHub Actions)
@@ -1329,7 +1334,7 @@ Vertical slices: every phase ends with something runnable and with all coverage 
 | Airflow 3 API and provider churn | Broken DAGs on upgrade | Pin with the constraints file; ruff `AIR` rules; integrity tests; upgrade behind CI |
 | Spark 4 / Iceberg / Java compatibility gaps | Blocks the processing layer | Phase 0 Spike A first; documented fallback to Spark 3.5 |
 | Docker socket = host root | Security | Socket proxy with minimal API surface; KubernetesPodOperator in production |
-| Spark container start-up (~10–20 s per task) | Slow E2E, long DAGs | Light work in `ingest-cli` (plain JVM); combine steps where visibility isn't needed; optional `spark-cluster` profile |
+| Spark container start-up (~10–20 s per task) | Slow E2E, long DAGs | Light work in `ingest-cli` (plain JVM); combine steps where visibility isn't needed |
 | Laptop resources | Stack won't start | Profiles; `spark_jobs` pool; memory limits; core profile ≤ 8 GB |
 | Windows specifics (CRLF, bind-mount speed, FTP passive mode) | Confusing failures | `.gitattributes`, WSL2 guidance, Spike C, containerised toolchain |
 | Event-driven Kafka scheduling is slow | Backlog on busy topics | Settled in Phase 0: ry11 uses cron micro-batches (ADR-0012) |
@@ -1349,11 +1354,45 @@ All defaults were accepted on 2026-12-24.
 | D2 | Spark deployment | **Container per task, `local[*]`** | Standalone cluster as default |
 | D3 | Table format | **Iceberg** (JDBC catalog) | Plain Parquet + Postgres (simpler, no WAP or time travel) |
 | D4 | JVM build tool | **Gradle** (Kotlin DSL) | sbt (more idiomatic for Scala-only) |
-| D5 | Executor | **LocalExecutor** (Celery as a profile) | CeleryExecutor by default |
+| D5 | Executor | **LocalExecutor** (Celery as a profile, not built: §19) | CeleryExecutor by default |
 | D6 | CI platform | **GitHub Actions** | GitLab CI / none for now |
 | D7 | Simulator language | **Java 21** | Scala |
 | D8 | Object storage | **SeaweedFS** | Garage; MinIO if your organization licenses it |
 | D9 | Coverage scope | **95 % line + branch, per module** | 95 % line only / aggregate only |
+
+---
+
+## 18. What a review of everything has changed
+
+After Phase 6, all code was read once more against this plan *(review, 2026-12-27)*. It changed how the platform explains itself
+([ADR-0020](adr/0020-logs-and-comments.md)) and what it protects ([security](security.md)), and it found these faults:
+
+| Fault | Now |
+|---|---|
+| One message without content stopped `ry11` for good | It is a dead letter like any other |
+| A correction that was taken back never reached the partner | The last delivery counts, not whether these bytes were ever sent |
+| A file that was replaced during a transfer could arrive half old and half new, or be archived unread | It is left for the next run |
+| `ry16` refused wagon reports that were too late for the daily run, although it is the way to load them | It takes them all |
+| Endless lines or values in a partner's file could fill the memory, and block all other files | They are refused |
+| The container that cleans Airflow's database had more rights than all others | It has none, like them |
+| Every task that read landed files left a connection to the object store open | It closes it |
+| `ry10` failed on a brand-new stack if it ran before `ry02` | Consignment notes wait for the next run |
+
+---
+
+## 19. What was planned and not built
+
+Everything else in this document exists. These parts do not, and nothing depends on them *(review)*:
+
+| Planned | Why it is missing | When it would make sense |
+|---|---|---|
+| Profile `celery`: a queue and several workers | On one machine it only adds containers. Tasks launch work and do not do it, so one process can look after all of them | More than one machine for Airflow. With Kubernetes, rather its own executor |
+| Profile `spark-cluster` | The largest job takes 15 seconds in one container ([performance](performance.md)). On the same machine a cluster would be slower | Jobs that need more memory than one machine has |
+| `.devcontainer` | All tools run in containers already (`compose.tools.yaml`) | Somebody who wants to work inside VS Code's container |
+| Operational points from ERA RINF, files from an S3 bucket of a partner | Optional from the start, and no DAG needs them | A real network, or a partner who offers it |
+| FTPS | The FTP server of the simulation does not offer it | Before a real partner uses FTP ([security](security.md)) |
+| `gold.wagon_trip`, `gold.wagon_utilisation_weekly` | No DAG and no dashboard asks for them | Somebody who does |
+| A read API, a learned arrival forecast | Named as stretch goals in §1 | — |
 
 ---
 

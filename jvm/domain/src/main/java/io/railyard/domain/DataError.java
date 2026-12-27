@@ -8,6 +8,7 @@ import java.util.function.Supplier;
  */
 public record DataError(Reason reason, String detail) {
 
+    /** What kind of mistake. Becomes the {@code reason_code} in the tables of rejects. */
     public enum Reason {
         INVALID_WAGON_NUMBER,
         INVALID_LOCATION_CODE,

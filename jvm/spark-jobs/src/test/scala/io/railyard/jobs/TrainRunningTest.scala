@@ -174,6 +174,26 @@ class TrainRunningTest extends JobSuite with BeforeAndAfterAll {
     a[NoNewData] should be thrownBy load("early", Some(watermark))
   }
 
+  test("a message without any content is a dead letter like any other") {
+    create("empty", 1)
+    producer.send(new ProducerRecord[String, Array[Byte]]("empty", "60100/2026-03-28", null))
+    producer.flush()
+    val stream = runWith(TrainRunningStream, s"""{"topic": "empty", "dead_letters": "$DeadLetters"}""")
+    (stream.rowsOut, stream.rowsRejected) shouldBe ((0L, 1L))
+    val topic = stream.details("watermark").get("topic_id").asText
+    val reject = table("bronze.train_running_rejects").where($"_topic_id" === topic)
+    reject.select("detail", "raw").as[(String, String)].collect().toSeq shouldBe Seq(("empty", ""))
+  }
+
+  test("a topic that has lost messages stops us, because its offsets do not mean the same any more") {
+    val watermark = runWith(TrainRunningStream, s"""{"topic": "empty", "dead_letters": "$DeadLetters"}""")
+      .details("watermark")
+      .toString
+    val ahead = watermark.replaceAll(""""0":\d+""", """"0":500""")
+    val problem = the[IllegalStateException] thrownBy load("empty", Some(ahead))
+    problem.getMessage should include("the broker has lost messages")
+  }
+
   // --- Messages -------------------------------------------------------------------------------
 
   private val v1 =
@@ -208,6 +228,7 @@ class TrainRunningTest extends JobSuite with BeforeAndAfterAll {
       true
     )
     parse("2", "{\"message_id\"") shouldBe Left("not JSON")
+    TrainRunningMessage.parse("2", null) shouldBe Left("empty")
     parse("2", v2.replace("60100", "6")).left.map(_.contains("4 to 8 digits")) shouldBe Left(true)
   }
 

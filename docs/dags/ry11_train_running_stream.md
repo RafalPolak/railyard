@@ -20,7 +20,10 @@ messages, and `announce_late_timetable` tells `ry13` that the past has changed. 
 next delay reports, a day later.
 
 **Messages that cannot be read** go to the topic `train-running.dlq`, with the problem and the original offset in the
-headers, and to `bronze.train_running_rejects`.
+headers, and to `bronze.train_running_rejects`. That includes messages without any content.
+
+**If the broker has lost messages** (*the topic ends at offset … but we have read up to …*), the DAG stops. New messages would
+get offsets that we believe to have read, and would disappear without a sound. See the end of this page.
 
 **Without the `streaming` profile** the DAG skips itself, if `RAILYARD_STREAMING_ENABLED` is `false`.
 

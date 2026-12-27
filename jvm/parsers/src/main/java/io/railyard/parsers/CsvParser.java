@@ -30,6 +30,9 @@ public record CsvParser<T>(
         Charset charset, String delimiter, String lineEnd, List<String> columns, Function<List<String>, T> record)
         implements FileParser<T> {
 
+    /** No real line comes near this. Without a limit, a file without line ends would fill the memory. */
+    private static final int MOST_CHARACTERS = 10_000;
+
     /** Whether a file starts like this format. */
     public boolean recognises(String firstLine) {
         return firstLine.equals(String.join(delimiter, columns));
@@ -78,8 +81,6 @@ public record CsvParser<T>(
     /** Reads lines with exactly the agreed ending. The last line needs one too, or the end of the file is missing. */
     private static final class Lines {
 
-        private static final int LONGEST_LINE = 10_000;
-
         private final Reader reader;
         private final String lineEnd;
 
@@ -97,7 +98,7 @@ public record CsvParser<T>(
                     if (c == '\n' && line.toString().endsWith(lineEnd)) {
                         return line.substring(0, line.length() - lineEnd.length());
                     }
-                    if (line.length() > LONGEST_LINE) {
+                    if (line.length() > MOST_CHARACTERS) {
                         throw new ContractViolation(
                                 ContractViolation.Code.MALFORMED, "a line without the agreed ending");
                     }

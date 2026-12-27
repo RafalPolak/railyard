@@ -22,7 +22,9 @@ object WagonEventsSilver extends SparkJob {
   /** Reports of the same event by different partners differ by up to this much, because clocks do. */
   val Tolerance: Duration = Duration.ofMinutes(2)
 
-  /** Later than this, reports wait for a reprocessing by hand (plan §10.2). */
+  /** Later than this, reports wait for a reprocessing by hand (plan §10.2). Otherwise a partner who sends the
+    * files of last year again would make the daily run compute last year again.
+    */
   val AllowedLateness: Duration = Duration.ofDays(7)
 
   /** Whom to believe when two partners report the same event: the one whose times carry an offset. */
@@ -50,8 +52,9 @@ object WagonEventsSilver extends SparkJob {
     JobResult(rowsIn = rows + rejects, rowsOut = rows, rowsRejected = rejects, affectedDates = affected)
   }
 
-  /** One day from all bronze records, as if they had just arrived (ry16). The neighbours are read as well,
-    * but not written: somebody else may be rebuilding them at the same time.
+  /** One day from all bronze records (ry16), also from those that came too late for the daily run: whoever
+    * asks for a day by hand wants all of it. The neighbours are read as well, but not written: somebody else
+    * may be rebuilding them at the same time.
     */
   private[jobs] def rebuild(context: JobContext, day: LocalDate): JobResult = {
     val spark = context.spark
@@ -61,10 +64,11 @@ object WagonEventsSilver extends SparkJob {
     val around = to_date(coalesce($"event_ts", $"event_local".cast("timestamp")))
       .between(day.minusDays(2), day.plusDays(2))
     val movements = Tables.WagonEvents.records.read(spark).where(around).as[WagonMovementRow]
-    val outcomes = movements.map(conform(_, crosswalk)).persist()
+    val outcomes = movements.map(conform(_, crosswalk, ofAnyAge = true)).persist()
     // Every record belongs to one day, also if its time is a local one or it is refused. So nobody else judges it too.
     val own = movements.where(to_date(coalesce($"event_ts", $"event_local".cast("timestamp"))) === day)
-    Rejects.replace(own.flatMap(conform(_, crosswalk).reject.toList), own.toDF(), name, Tables.WagonEvents)
+    val refused = own.flatMap(conform(_, crosswalk, ofAnyAge = true).reject.toList)
+    Rejects.replace(refused, own.toDF(), name, Tables.WagonEvents)
     val neighbourhood = Seq(day.minusDays(1), day, day.plusDays(1))
     val reports = FirstOf(
       outcomes.flatMap(_.row.toList).toDF().where(onDays(neighbourhood)),
@@ -85,9 +89,16 @@ object WagonEventsSilver extends SparkJob {
 
   private val ReportKey = Seq("source", "wagon_no", "event_type", "location_id", "event_ts")
 
+  /** The report in our own words, or the reason why it cannot be used. The wagon number is judged first,
+    * because without the wagon the rest is worthless.
+    *
+    * @param ofAnyAge
+    *   whether a report counts however late it came
+    */
   private[jobs] def conform(
       movement: WagonMovementRow,
-      crosswalk: Map[(String, String), Place]
+      crosswalk: Map[(String, String), Place],
+      ofAnyAge: Boolean = false
   ): Outcome[WagonReportRow] = {
     val from = Origin(movement._source, movement._file_sha256, movement._record_offset, movement._ingested_at)
     def reject(reason: String, detail: String): Outcome[WagonReportRow] =
@@ -102,7 +113,8 @@ object WagonEventsSilver extends SparkJob {
         val reported =
           movement.reported_ts.orElse(movement.reported_local.flatMap(toInstant(_, place.zoneId)))
         (event, reported) match {
-          case (Some(at), Some(told)) if Duration.between(at, told).compareTo(AllowedLateness) > 0 =>
+          case (Some(at), Some(told))
+              if !ofAnyAge && Duration.between(at, told).compareTo(AllowedLateness) > 0 =>
             reject("LATE_BEYOND_WINDOW", s"happened at $at, reported at $told")
           case (Some(at), Some(told)) =>
             Outcome.accept(

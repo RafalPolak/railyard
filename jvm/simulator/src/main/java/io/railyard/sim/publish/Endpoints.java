@@ -9,8 +9,10 @@ import java.util.Map;
 /** Knows where each target lives. */
 public interface Endpoints {
 
+    /** Logs in. Whoever gets the publisher has to close it. */
     Publisher connect(Target target) throws IOException;
 
+    /** Where the right answers go. */
     TruthStore truth();
 
     /** One directory per target, and one for the truth. */

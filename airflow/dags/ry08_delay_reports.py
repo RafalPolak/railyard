@@ -25,6 +25,7 @@ from railyard_airflow.task_groups.ingest import ingest_pipeline
     ),
 )
 def ry08_delay_reports():
+    """The common way of a file."""
     ingest_pipeline(
         "delay_reports",
         silver_jobs={"silver_versioned": "delay-reports-silver"},

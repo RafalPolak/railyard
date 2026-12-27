@@ -7,7 +7,8 @@ from datetime import timedelta
 import pendulum
 from airflow.sdk import dag, task
 
-from railyard_airflow import notifiers, settings, signal_check
+from railyard_airflow import mails, notifiers, settings, signal_check
+from railyard_airflow.hooks import stores
 
 
 @dag(
@@ -26,8 +27,11 @@ from railyard_airflow import notifiers, settings, signal_check
     ),
 )
 def ry01_signal_check():
+    """Eight probes side by side, then one summary, one record and perhaps one mail."""
+
     @task
     def check(system: str, ti=None) -> None:
+        """Asks one system for a sign of life. Red = it does not answer."""
         health = signal_check.read_signal(system)
         # Pushed before the task fails or skips, so summarize still sees the reason.
         ti.xcom_push(key=signal_check.XCOM_KEY, value=health)
@@ -35,6 +39,7 @@ def ry01_signal_check():
 
     @task(trigger_rule="all_done")
     def summarize(ti=None) -> list[signal_check.Health]:
+        """Collects all readings, also those of checks that have failed or crashed."""
         return signal_check.summarize(
             {
                 system: ti.xcom_pull(task_ids=f"check_{system}", key=signal_check.XCOM_KEY)
@@ -44,9 +49,8 @@ def ry01_signal_check():
 
     @task
     def record_health(summary: list[signal_check.Health], run_id=None) -> None:
-        from airflow.providers.postgres.hooks.postgres import PostgresHook
-
-        PostgresHook(postgres_conn_id="warehouse").insert_rows(
+        """Writes the readings to `ops.health_check`, for the dashboard."""
+        stores.warehouse().insert_rows(
             "ops.health_check",
             signal_check.rows(run_id, summary),
             target_fields=signal_check.COLUMNS,
@@ -56,15 +60,13 @@ def ry01_signal_check():
 
     @task.short_circuit
     def alert_if_degraded(summary: list[signal_check.Health]) -> bool:
+        """Goes on only if something is down."""
         return bool(signal_check.down(summary))
 
     @task
     def send_alert(summary: list[signal_check.Health]) -> None:
-        from airflow.providers.smtp.hooks.smtp import SmtpHook
-
-        subject, body = signal_check.alert(summary)
-        with SmtpHook() as hook:
-            hook.send_email_smtp(to=settings.alert_email(), subject=subject, html_content=body)
+        """One mail that names everything that is down."""
+        mails.send(*signal_check.alert(summary))
 
     checks = [check.override(task_id=f"check_{system}")(system) for system in signal_check.SIGNALS]
     summary = summarize()

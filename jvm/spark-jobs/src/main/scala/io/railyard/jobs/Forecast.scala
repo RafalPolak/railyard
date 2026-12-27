@@ -126,6 +126,7 @@ final class Forecast(
     ways.toMap
   }
 
+  /** One row per wagon, also for those that no train leads to their destination. */
   def of(wagons: Seq[WagonOnItsWay]): Seq[WagonEtaRow] = {
     val ways = waysOf(wagons)
     wagons.map(wagon => row(wagon, ways.get(wagon.wagon_no).filter(_.complete)))
@@ -190,6 +191,7 @@ final class Forecast(
   }
 }
 
+/** What the forecast assumes where the past does not tell. */
 object Forecast {
 
   /** Where a wagon stands, and from when on it can be coupled. */

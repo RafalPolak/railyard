@@ -21,6 +21,7 @@ class RemoteFile:
 
     @property
     def name(self) -> str:
+        """Without its directory."""
         return PurePosixPath(self.path).name
 
     def as_dict(self) -> dict[str, Any]:
@@ -29,20 +30,28 @@ class RemoteFile:
 
 
 class _Strategy(BaseModel):
+    """One way in which a producer shows that a file is complete."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 class Marker(_Strategy):
+    """``X`` is complete when ``X.done`` is there too."""
+
     strategy: Literal["marker"]
     suffix: str
 
 
 class TempRename(_Strategy):
+    """A file has another name until it is complete, for example ``X.part``."""
+
     strategy: Literal["temp_rename"]
     suffix: str
 
 
 class SizeStable(_Strategy):
+    """No promise at all. If nothing has changed for a while, it is probably complete."""
+
     strategy: Literal["size_stable"]
     interval_s: Annotated[int, Field(gt=0)]
 

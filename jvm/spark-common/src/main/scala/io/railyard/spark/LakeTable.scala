@@ -5,6 +5,7 @@ import java.time.Instant
 import org.apache.spark.sql.{Column, DataFrame, SparkSession}
 import org.apache.spark.sql.functions.{col, lit}
 import org.apache.spark.sql.types.StructType
+import org.slf4j.LoggerFactory
 
 /** An Iceberg table and the three ways we write to it. None of them is a blind append, so every write can be
   * repeated.
@@ -18,6 +19,17 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
 
   private val qualified = s"${LakeConfig.Catalog}.$name"
 
+  /** Does something with the table, and says so afterwards. The log of a job then tells where its time has
+    * gone.
+    */
+  private def logged[T](what: String)(work: => T): T = {
+    val started = System.nanoTime()
+    val result = work
+    LakeTable.log.info(s"$name: $what, ${(System.nanoTime() - started) / 1000000} ms")
+    result
+  }
+
+  /** A table comes into being with the first job that needs it. */
   def createIfMissing(spark: SparkSession): Unit = {
     spark.sql(s"CREATE NAMESPACE IF NOT EXISTS ${LakeConfig.Catalog}.${name.takeWhile(_ != '.')}")
     val partitioned = partitioning.fold("")(by => s"PARTITIONED BY ($by)")
@@ -29,6 +41,7 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     ()
   }
 
+  /** What everybody sees. */
   def read(spark: SparkSession): DataFrame = {
     createIfMissing(spark)
     Lineage.reads(LakeConfig.Catalog, name)
@@ -68,13 +81,15 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
   def insertNew(rows: DataFrame, key: Seq[String]): Unit = {
     createIfMissing(rows.sparkSession)
     Lineage.writes(LakeConfig.Catalog, name)
-    columnsOf(rows)
-      .dropDuplicates(key)
-      .as("s")
-      .mergeInto(qualified, matching(key))
-      .whenNotMatched()
-      .insertAll()
-      .merge()
+    logged(s"new rows added by ${key.mkString(", ")}") {
+      columnsOf(rows)
+        .dropDuplicates(key)
+        .as("s")
+        .mergeInto(qualified, matching(key))
+        .whenNotMatched()
+        .insertAll()
+        .merge()
+    }
   }
 
   /** Makes the rows of a scope equal to `rows`: inserts, updates and deletes in one commit, and touches only
@@ -94,17 +109,19 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
       .join(wanted.select(key.map(col): _*), key, "left_anti")
       .withColumn("_wanted", lit(false))
     val values = columns.map(column => column -> col(s"s.$column")).toMap
-    wanted
-      .unionByName(obsolete)
-      .as("s")
-      .mergeInto(qualified, matching(key))
-      .whenMatched(!col("s._wanted"))
-      .delete()
-      .whenMatched(!matching(columns))
-      .update(values)
-      .whenNotMatched()
-      .insert(values)
-      .merge()
+    logged(s"rows brought up to date by ${key.mkString(", ")}") {
+      wanted
+        .unionByName(obsolete)
+        .as("s")
+        .mergeInto(qualified, matching(key))
+        .whenMatched(!col("s._wanted"))
+        .delete()
+        .whenMatched(!matching(columns))
+        .update(values)
+        .whenNotMatched()
+        .insert(values)
+        .merge()
+    }
   }
 
   /** Inserts or updates by key, and never deletes. */
@@ -116,7 +133,9 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
   def replaceWhere(rows: DataFrame, condition: Column): Unit = {
     createIfMissing(rows.sparkSession)
     Lineage.writes(LakeConfig.Catalog, name)
-    columnsOf(rows).writeTo(qualified).overwrite(condition)
+    logged(s"rows replaced where ${LakeTable.shortened(condition)}") {
+      columnsOf(rows).writeTo(qualified).overwrite(condition)
+    }
   }
 
   // --- Write-Audit-Publish (ADR-0008) ---------------------------------------------------------
@@ -132,7 +151,9 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     // Not CREATE OR REPLACE, which refuses a table that has never been published
     spark.sql(s"ALTER TABLE $qualified DROP BRANCH IF EXISTS $branch")
     spark.sql(s"ALTER TABLE $qualified CREATE BRANCH $branch RETAIN 7 DAYS")
-    columnsOf(rows).writeTo(s"$qualified.branch_$branch").overwrite(condition)
+    logged(s"draft written to $branch where ${LakeTable.shortened(condition)}") {
+      columnsOf(rows).writeTo(s"$qualified.branch_$branch").overwrite(condition)
+    }
   }
 
   /** Lets a session with `spark.wap.branch` write to its branch, which starts at the published state. */
@@ -144,11 +165,13 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     ()
   }
 
+  /** Harmless if there is none. */
   def dropBranch(spark: SparkSession, branch: String): Unit = {
     spark.sql(s"ALTER TABLE $qualified DROP BRANCH IF EXISTS $branch")
     ()
   }
 
+  /** Whether there is a draft of this name that nobody has published or dropped. */
   def hasBranch(spark: SparkSession, branch: String): Boolean = refersTo(spark, branch).isDefined
 
   /** The snapshot that readers see now. */
@@ -166,13 +189,16 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
       .headOption
       .map(_.getLong(0))
 
+  /** Whether an earlier state still exists, or has expired. */
   def hasSnapshot(spark: SparkSession, id: Long): Boolean =
     !spark.table(s"$qualified.snapshots").where(col("snapshot_id") === id).isEmpty
 
   /** Readers see an earlier state again. What was written since stays in the history until it expires. */
   def rollbackTo(spark: SparkSession, id: Long): Unit = {
     Lineage.writes(LakeConfig.Catalog, name)
-    spark.sql(s"CALL ${LakeConfig.Catalog}.system.rollback_to_snapshot('$qualified', $id)")
+    logged(s"rolled back to snapshot $id") {
+      spark.sql(s"CALL ${LakeConfig.Catalog}.system.rollback_to_snapshot('$qualified', $id)")
+    }
     ()
   }
 
@@ -185,10 +211,13 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     createIfMissing(spark)
     Lineage.writes(LakeConfig.Catalog, name)
     val list = values.map(value => "'" + value.replace("'", "''") + "'").mkString(", ")
-    if (values.nonEmpty) spark.sql(s"DELETE FROM $qualified WHERE $column IN ($list) AND $also")
+    if (values.nonEmpty) logged(s"rows deleted for ${values.size} values of $column") {
+      spark.sql(s"DELETE FROM $qualified WHERE $column IN ($list) AND $also")
+    }
     ()
   }
 
+  /** What only this run and its audit can see. */
   def readDraft(spark: SparkSession, branch: String): DataFrame = {
     Lineage.reads(LakeConfig.Catalog, name)
     spark.table(s"$qualified.branch_$branch")
@@ -202,9 +231,23 @@ final case class LakeTable(name: String, schema: StructType, partitioning: Optio
     val exists = hasBranch(spark, branch)
     if (exists) {
       Lineage.writes(LakeConfig.Catalog, name)
-      spark.sql(s"CALL ${LakeConfig.Catalog}.system.fast_forward('$qualified', 'main', '$branch')")
-      spark.sql(s"ALTER TABLE $qualified DROP BRANCH $branch")
-    }
+      logged(s"$branch published") {
+        spark.sql(s"CALL ${LakeConfig.Catalog}.system.fast_forward('$qualified', 'main', '$branch')")
+        spark.sql(s"ALTER TABLE $qualified DROP BRANCH $branch")
+      }
+    } else LakeTable.log.info(s"$name: there is no $branch, so it is published already")
     exists
+  }
+}
+
+/** What all tables share. */
+object LakeTable {
+
+  private val log = LoggerFactory.getLogger(classOf[LakeTable])
+
+  /** A condition with fifty days in it would fill the screen. */
+  private def shortened(condition: Column): String = {
+    val text = condition.toString
+    if (text.length <= 200) text else text.take(200) + "..."
   }
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -12,6 +13,8 @@ from railyard_airflow.hooks import remote
 from railyard_airflow.logic import completeness
 from railyard_airflow.logic.completeness import RemoteFile
 from railyard_airflow.logic.sources import Source
+
+log = logging.getLogger(__name__)
 
 
 class StableRemoteFileTrigger(BaseTrigger):  # type: ignore[misc]
@@ -27,10 +30,12 @@ class StableRemoteFileTrigger(BaseTrigger):  # type: ignore[misc]
         self.poll_interval = poll_interval
 
     def serialize(self) -> tuple[str, dict[str, Any]]:
+        """How the triggerer, another process, can create the same trigger."""
         path = f"{type(self).__module__}.{type(self).__qualname__}"
         return path, {"source": self.source, "poll_interval": self.poll_interval}
 
     async def run(self) -> AsyncIterator[TriggerEvent]:
+        """Looks again and again, until a file is complete or the task's time is up."""
         source = Source.model_validate(self.source)
         rule = source.completeness
         # Two looks have to be this far apart to prove that nothing changes any more.
@@ -40,6 +45,7 @@ class StableRemoteFileTrigger(BaseTrigger):  # type: ignore[misc]
             # The FTP and SFTP libraries block, so they get a thread and the event loop stays free.
             listing = await asyncio.to_thread(self._list, source)
             ready = completeness.complete(rule, source.patterns, listing, earlier)
+            log.info("%s: %s files, %s complete", source.name, len(listing), len(ready))
             if ready:
                 orphans = completeness.orphan_markers(rule, listing)
                 yield TriggerEvent(
@@ -51,5 +57,6 @@ class StableRemoteFileTrigger(BaseTrigger):  # type: ignore[misc]
 
     @staticmethod
     def _list(source: Source) -> list[RemoteFile]:
+        """One connection per look. An open one would take a login away from the partner."""
         with remote.connect(source) as server:
             return server.list(source.remote_dir)

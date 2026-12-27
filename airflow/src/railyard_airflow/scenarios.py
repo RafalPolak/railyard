@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from datetime import date
@@ -9,6 +10,8 @@ from typing import Any
 
 from airflow.sdk import Param, PokeReturnValue
 from airflow.sdk.exceptions import AirflowException, AirflowFailException
+
+log = logging.getLogger(__name__)
 
 #: Must match the files in sim/scenarios; a test compares them.
 SCENARIOS = ["normal_week", "dst_weekend", "storm", "partner_outage", "schema_drift"]
@@ -82,6 +85,7 @@ def build_order(values: Mapping[str, Any], run_id: str) -> dict[str, Any]:
     }
     if values["fault_profile"] != FROM_SCENARIO:
         order["fault_profile"] = values["fault_profile"]
+    log.info("order for the simulator: %s", order)
     return order
 
 
@@ -95,7 +99,9 @@ def accepted(response: Any) -> bool:
 
 
 def finished(response: Any) -> PokeReturnValue:
+    """Whether the simulator is done, and what it has published."""
     run = response.json()
+    log.info("run %s is %s", run.get("run_id"), run["status"])
     if run["status"] == "FAILED":
         raise AirflowFailException(f"the simulation failed: {run['error']}")
     return PokeReturnValue(is_done=run["status"] == "SUCCEEDED", xcom_value=run.get("summary"))

@@ -95,6 +95,9 @@ object OutboundExtract extends SparkJob {
       written.addObject().put("name", file).put("rows", rows).put("uri", s"$target/$file")
     }
     codes.unpersist()
+    log.info(
+      s"$partner, $from to $to: ${files.map { case (file, (_, rows)) => s"$file $rows rows" }.mkString(", ")}"
+    )
     val rows = files.map(_._2._2).sum
     JobResult(rowsIn = rows, rowsOut = rows, details = Map("files" -> written))
   }

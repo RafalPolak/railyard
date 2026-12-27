@@ -22,6 +22,7 @@ final class TrainRunningFeed {
 
     private TrainRunningFeed() {}
 
+    /** One message for every time that a train is seen, sometimes twice, late or cut off. */
     static List<FeedItem> items(World world, Faults faults) {
         Rng rng = Rng.of(world.seed(), "train-describer");
         Integer newSchema = world.scenario().trainRunningV2FromHour();

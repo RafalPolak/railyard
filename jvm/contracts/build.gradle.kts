@@ -10,5 +10,5 @@ dependencies {
     testFixturesApi(platform(libs.jackson.bom))
     testFixturesApi(libs.jackson.databind)
     testFixturesImplementation(libs.json.schema)
-    testRuntimeOnly(libs.slf4j.simple)
+    testRuntimeOnly(libs.logback)
 }

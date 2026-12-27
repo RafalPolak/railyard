@@ -15,20 +15,25 @@ object Lineage {
   private val read = ConcurrentHashMap.newKeySet[String]()
   private val written = ConcurrentHashMap.newKeySet[String]()
 
+  /** Somebody is about to read a table. */
   def reads(system: String, name: String): Unit = {
     read.add(s"$system:$name")
     ()
   }
 
+  /** Somebody is about to write a table. */
   def writes(system: String, name: String): Unit = {
     written.add(s"$system:$name")
     ()
   }
 
+  /** Everything read so far, each once, in alphabetical order. */
   def inputs: Seq[String] = read.asScala.toSeq.sorted
 
+  /** Everything written so far. */
   def outputs: Seq[String] = written.asScala.toSeq.sorted
 
+  /** For tests, where many jobs share one JVM. */
   private[spark] def forget(): Unit = {
     read.clear()
     written.clear()

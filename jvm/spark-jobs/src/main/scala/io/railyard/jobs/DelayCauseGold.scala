@@ -44,6 +44,9 @@ object DelayCauseGold extends SparkJob {
     )
     val causes = explain(parts, waits).where(on(dates))
     val flagged = flagWeather(causes, Tables.Weather.read(spark)).persist()
+    log.info(
+      s"delays of ${dates.head} to ${dates.last}, with trains since ${relevant.min} as possible causes"
+    )
 
     val days = daily(flagged)
     Tables.DelayCause.draft(context.args.branch, flagged, on(dates))
@@ -168,6 +171,7 @@ object DelayCauseGold extends SparkJob {
       .toDS()
   }
 
+  /** A [[KnockOn.Part]] as Spark reads it, with what is only passed through. */
   final case class PartRow(
       train_uid: String,
       service_date: LocalDate,
@@ -181,6 +185,7 @@ object DelayCauseGold extends SparkJob {
       waited_for: Option[String]
   )
 
+  /** A [[KnockOn.Traced]] as Spark writes it. Still without the weather. */
   final case class Explained(
       train_uid: String,
       service_date: LocalDate,
@@ -218,6 +223,7 @@ object DelayCauseGold extends SparkJob {
       .join(hours, Seq("location_id", "hour_utc"), "left")
   }
 
+  /** The minutes per day, for the dashboard. */
   private[jobs] def daily(causes: DataFrame): DataFrame =
     causes
       .groupBy("service_date", "kind", "cause_group", "responsible_party")

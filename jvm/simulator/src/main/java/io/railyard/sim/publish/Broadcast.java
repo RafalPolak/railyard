@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 
 /** Publishes a dispatch to all its targets at the same time. A slow or dead target does not hold up the others. */
 public final class Broadcast {
@@ -32,10 +33,14 @@ public final class Broadcast {
         for (Map.Entry<String, byte[]> file : dispatch.truth().entrySet()) {
             endpoints.truth().put(dispatch.request().scenario() + "/" + file.getKey(), file.getValue());
         }
+        LOG.info("{} files of the truth are stored", dispatch.truth().size());
         List<Future<Void>> targets = new ArrayList<>();
+        Map<String, String> run = MDC.getCopyOfContextMap();
         try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
             for (Target target : dispatch.request().targets()) {
                 targets.add(threads.submit(() -> {
+                    // What is on every line belongs to a thread, and these are new ones.
+                    MDC.setContextMap(run == null ? Map.of() : run);
                     serve(target, dispatch.items(), endpoints, pacer);
                     return null;
                 }));
@@ -46,6 +51,7 @@ public final class Broadcast {
             try {
                 target.get();
             } catch (ExecutionException problem) {
+                LOG.error("a target was not served", problem.getCause());
                 failed.addSuppressed(problem.getCause());
             }
         }
@@ -60,6 +66,7 @@ public final class Broadcast {
 
     private static void serve(Target target, List<FeedItem> items, Endpoints endpoints, Pacer pacer)
             throws IOException, InterruptedException {
+        long started = System.nanoTime();
         int sent = 0;
         try (Publisher publisher = endpoints.connect(target)) {
             for (FeedItem item : items) {
@@ -70,6 +77,6 @@ public final class Broadcast {
                 }
             }
         }
-        LOG.info("{}: {} items published", target, sent);
+        LOG.info("{}: {} items published in {} ms", target, sent, (System.nanoTime() - started) / 1_000_000);
     }
 }

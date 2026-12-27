@@ -24,6 +24,7 @@ final class DelayReportFeed {
 
     private DelayReportFeed() {}
 
+    /** One file per day of the simulation, and one more for each morning with corrections. */
     static List<FeedItem> items(World world, Faults faults) {
         List<FeedItem> items = new ArrayList<>();
         for (int day = 0; day < world.days(); day++) {

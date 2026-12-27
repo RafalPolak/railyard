@@ -23,7 +23,10 @@ SPEC = "https://openlineage.io/spec"
 
 
 def report(state: str, job_run_id: str, result: Mapping[str, Any] | None = None) -> None:
-    """:param state: START, COMPLETE, ABORT (there was nothing to do) or FAIL"""
+    """Sends one event about one attempt of a job, if there is somebody to send it to.
+
+    :param state: START, COMPLETE, ABORT (there was nothing to do) or FAIL
+    """
     url = settings.lineage_url()
     if not url:
         return
@@ -38,7 +41,11 @@ def report(state: str, job_run_id: str, result: Mapping[str, Any] | None = None)
 
 
 def event(state: str, job_run_id: str, result: Mapping[str, Any]) -> dict[str, Any]:
-    """The same attempt of the same task always gets the same run id."""
+    """The event in OpenLineage's words.
+
+    The same attempt of the same task always gets the same run id. That is how its START and its
+    COMPLETE belong together.
+    """
     dag_id, rest = job_run_id.split("/", 1)
     run_id, task_id, _ = rest.rsplit("/", 2)
     # The runs of a mapped task are runs of one job
@@ -68,4 +75,5 @@ def _datasets(names: Sequence[str]) -> list[dict[str, str]]:
 
 
 def _uuid(name: str) -> str:
+    """OpenLineage wants UUIDs. One that is made from a name is the same every time."""
     return str(uuid5(NAMESPACE_URL, name))

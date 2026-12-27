@@ -8,7 +8,9 @@ package io.railyard.jobs
   */
 object KnockOn {
 
-  /** @param cause
+  /** A part of the delay of one train at one place, as it was reported.
+    *
+    * @param cause
     *   what the infrastructure manager has reported, or [[Unattributed]]
     * @param waitedFor
     *   the train that this one waited for, if the cause is a late connection and the train is known
@@ -21,8 +23,10 @@ object KnockOn {
       waitedFor: Option[String]
   )
 
+  /** What has happened, and who has to answer for it. */
   final case class Cause(code: String, group: String, party: String)
 
+  /** The same part, or a share of it, with the cause at the start of the chain. */
   final case class Traced(part: Part, root: Cause, seconds: Double)
 
   val Unattributed: Cause = Cause("", "UNATTRIBUTED", "UNKNOWN")
@@ -30,7 +34,9 @@ object KnockOn {
   /** Longer chains exist, but after five trains nobody would believe the connection any more. */
   private val Deepest = 5
 
-  /** @return
+  /** Finds the root causes of all parts.
+    *
+    * @return
     *   the parts with their root causes. The seconds of each part stay the same in total
     */
   def trace(parts: Seq[Part]): Seq[Traced] = {

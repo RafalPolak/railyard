@@ -19,6 +19,7 @@ final case class LakeConfig(
       Map("s3.endpoint" -> url, "s3.path-style-access" -> "true")
     }
 
+  /** What a Spark session needs to know. It contains the password, so nobody may print it. */
   def sparkConf: Map[String, String] = {
     val catalog = s"spark.sql.catalog.${LakeConfig.Catalog}"
     Map(
@@ -39,6 +40,7 @@ final case class LakeConfig(
   override def toString: String = s"LakeConfig($catalogUri, $catalogUser, ***, $warehouse, $s3Endpoint)"
 }
 
+/** Where the connection comes from: the environment of the container. */
 object LakeConfig {
 
   /** Catalog name in SQL: `lake.silver.wagon_event`. */

@@ -300,6 +300,15 @@ def reprocess(airflow, warehouse, **conf) -> tuple[str, str, list]:
     return run_id, status, changes or []
 
 
+def test_what_came_too_late_counts_if_somebody_asks_for_it(golden_scenario, airflow, warehouse):
+    """One report came eight days after its event, too late for the daily run."""
+    _, status, changes = reprocess(airflow, warehouse)
+    # Nothing to do if these tests have run on this stack before
+    assert status in ("COMMITTED", "NO_CHANGE")
+    added = {change["table"]: change["added"] - change["removed"] for change in changes}
+    assert added in ({}, {"silver.wagon_event_report": 1, "silver.wagon_event": 1})
+
+
 def test_the_past_worked_out_again_is_the_same_past(golden_scenario, airflow, warehouse):
     for domain, mode in (
         ("wagon_events", "rebuild_silver"),

@@ -32,6 +32,7 @@ public record TimetableRecord(
      */
     public record Header(LocalDateTime extractedAt, String reference, boolean full) {}
 
+    /** What the file wants to be done with the schedule. */
     public enum Transaction {
         NEW,
         REVISE,

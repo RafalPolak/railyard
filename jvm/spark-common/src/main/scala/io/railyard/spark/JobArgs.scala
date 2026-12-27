@@ -31,10 +31,12 @@ final case class JobArgs(job: String, runId: String, asOf: Instant, params: Json
     params.path(name).elements().asScala.map(date => LocalDate.parse(date.asText)).toSeq
 }
 
+/** Reads the command line. */
 object JobArgs {
 
   private val Options = List("--run-id", "--as-of", "--params")
 
+  /** The arguments, or everything that is wrong with them. */
   def parse(args: Seq[String]): Either[String, JobArgs] =
     args.toList match {
       case job :: options if !job.startsWith("-") =>

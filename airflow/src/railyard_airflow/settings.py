@@ -25,10 +25,12 @@ def streaming_enabled() -> bool:
 
 
 def alert_email() -> str:
+    """Who gets the mails about trouble."""
     return os.environ.get("RAILYARD_ALERT_EMAIL", "yardmaster@railyard.test")
 
 
 def docker_url() -> str:
+    """The Docker API, behind a proxy that lets only a part of it through (ADR-0002)."""
     return os.environ.get("RAILYARD_DOCKER_URL", "tcp://docker-socket-proxy:2375")
 
 
@@ -48,7 +50,17 @@ def job_image(name: str) -> str:
 
 
 def lake_warehouse() -> str:
+    """Where Iceberg keeps the files of its tables."""
     return os.environ.get("RAILYARD_LAKE_WAREHOUSE", "s3://railyard-lake/warehouse")
+
+
+def log_format() -> str:
+    """How jobs write their logs: ``text`` for people, ``json`` for a log collector (ADR-0020)."""
+    chosen = os.environ.get("RAILYARD_LOG_FORMAT", "text")
+    if chosen not in ("text", "json"):
+        # The job itself would find no such format, and run without a single line in its log.
+        raise ValueError(f"RAILYARD_LOG_FORMAT has to be text or json, not {chosen!r}")
+    return chosen
 
 
 def lineage_url() -> str:

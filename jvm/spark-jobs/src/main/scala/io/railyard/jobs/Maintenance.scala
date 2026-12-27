@@ -78,6 +78,7 @@ object MaintainTable extends SparkJob {
     val files =
       spark.table(s"$qualified.files").agg(count(lit(1)), coalesce(sum("file_size_in_bytes"), lit(0L))).head()
     done.put("snapshots", snapshots).put("files", files.getLong(0)).put("bytes", files.getLong(1))
+    log.info(s"$table: $done")
     JobResult(
       rowsIn = files.getLong(0),
       rowsOut = files.getLong(0),

@@ -24,11 +24,13 @@ public final class Rng {
         this.random = new Random(seed);
     }
 
+    /** The stream with this name. The same seed and name always give the same numbers. */
     public static Rng of(long seed, String stream) {
         return new Rng(ByteBuffer.wrap(sha256((seed + "/" + stream).getBytes(StandardCharsets.UTF_8)))
                 .getLong());
     }
 
+    /** A hash that is the same everywhere, unlike {@code hashCode}. */
     public static byte[] sha256(byte[] content) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(content);
@@ -37,6 +39,7 @@ public final class Rng {
         }
     }
 
+    /** True with this probability, from 0 to 1. */
     public boolean chance(double probability) {
         return random.nextDouble() < probability;
     }
@@ -57,6 +60,7 @@ public final class Rng {
         return Duration.ofSeconds(StrictMath.round(median.toSeconds() * StrictMath.exp(sigma * random.nextGaussian())));
     }
 
+    /** Any of them, each as likely as the others. */
     public <T> T pick(List<T> items) {
         return items.get(random.nextInt(items.size()));
     }

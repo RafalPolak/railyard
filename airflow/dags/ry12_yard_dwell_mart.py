@@ -37,13 +37,17 @@ MADE_OF = ["wagon_events"]
     ),
 )
 def ry12_yard_dwell_mart():
+    """Write, audit, publish (ADR-0008), then copy for the dashboards."""
+
     @task.short_circuit
     def affected_dates(triggering_asset_events=None, params=None, dag_run=None) -> list[str]:
+        """Which days to compute: asked for, changed, or yesterday."""
         return gold.affected_dates(
             triggering_asset_events, params["dates"], dag_run.run_after, MADE_OF
         )
 
     def job(task_id, name, outlets=(), **params) -> RailyardJobOperator:
+        """A Spark job whose parameters are the remaining arguments."""
         return RailyardJobOperator(
             task_id=task_id, job=name, params_for_job=params, outlets=list(outlets), **SPARK
         )

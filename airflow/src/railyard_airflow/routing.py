@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import logging
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from html import escape
 from typing import Any
 
-from railyard_airflow import assets, settings
-from railyard_airflow.hooks.landing import Landing, name_of, work_key
+from railyard_airflow import assets, mails
+from railyard_airflow.hooks.landing import Landing, original_name, work_key
 from railyard_airflow.hooks.registry import WORK_COLUMNS, Registry
 
+log = logging.getLogger(__name__)
+
+#: S3 copies on its side, so this costs us nothing but waiting.
 COPIES_AT_ONCE = 8
+#: The task for files that nobody can use. In a yard, broken wagons stand on this track.
 RIP_TRACK = "rip_track"
 
 
@@ -22,6 +27,7 @@ def collect(status: str, domain: str | None, dag_run: Any) -> dict[str, Any] | N
     can be missed, so the registry decides what there is to do.
     """
     files = Registry().pending(status, domain)
+    log.info("%s files are waiting as %s, domain %s", len(files), status, domain or "unknown")
     if not files:
         return None
 
@@ -50,6 +56,7 @@ def promote(domain: str, checked: str, dag_run: Any) -> int:
     Registry().classified(
         [{name: f[name] for name in columns} | {"uri": u} for f, u in zip(files, uris, strict=True)]
     )
+    log.info("%s files are on the track %s", len(files), folder)
     return len(files)
 
 
@@ -66,7 +73,9 @@ def quarantine(checked: str, dag_run: Any) -> tuple[int, int]:
             for f, u in zip(broken, uris, strict=True)
         ]
         Registry().quarantine(rows, dag_run.dag_id, dag_run.run_id)
-        _send_mail(broken)
+        reasons = Counter(file["reason"] for file in broken)
+        log.warning("%s of %s files are set aside: %s", len(broken), len(files), dict(reasons))
+        mails.send(*complaint(broken))
     return len(broken), len(files) - len(broken)
 
 
@@ -74,6 +83,7 @@ def mark_parsed(checked: str) -> int:
     """The last step of an ingestion. Until here, the next run would take the same files again."""
     hashes = [file["sha256"] for file in _files(Landing(), checked) if "reason" not in file]
     Registry().parsed(hashes)
+    log.info("%s files are in silver", len(hashes))
     return len(hashes)
 
 
@@ -81,30 +91,20 @@ def complaint(broken: Iterable[Mapping[str, Any]]) -> tuple[str, str]:
     """Subject and body of the mail about broken files."""
     files = list(broken)
     sources = ", ".join(sorted({file["source"] for file in files}))
-    rows = "".join(
-        f"<tr><td>{escape(file['source'])}</td><td>{escape(name_of(file['uri']).split('__')[1])}</td>"
-        f"<td>{escape(file['reason'])}</td><td>{escape(file['detail'])}</td></tr>"
-        for file in files
-    )
-    header = "<tr><th>From</th><th>File</th><th>Problem</th><th>Detail</th></tr>"
-    return (
-        f"[railyard] {len(files)} files refused: {sources}",
-        f"<p>Please send these files again.</p><table>{header}{rows}</table>",
-    )
+    rows = [(f["source"], original_name(f["uri"]), f["reason"], f["detail"]) for f in files]
+    table = mails.table(("From", "File", "Problem", "Detail"), rows)
+    subject = f"[railyard] {len(files)} files refused: {sources}"
+    return subject, f"<p>Please send these files again.</p>{table}"
 
 
 def _files(landing: Landing, checked: str) -> list[dict[str, Any]]:
+    """The work list, with what the job has found out. Broken files have a ``reason``."""
     return list(landing.read_json(checked)["files"])
 
 
-def _copy(landing: Landing, files: list[dict[str, Any]], folder: Any) -> list[str]:
+def _copy(
+    landing: Landing, files: list[dict[str, Any]], folder: Callable[[dict[str, Any]], str]
+) -> list[str]:
+    """Copies files side by side. Returns their new URIs, in the same order."""
     with ThreadPoolExecutor(COPIES_AT_ONCE) as threads:
         return list(threads.map(lambda file: landing.copy(file["uri"], folder(file)), files))
-
-
-def _send_mail(broken: list[dict[str, Any]]) -> None:
-    from airflow.providers.smtp.hooks.smtp import SmtpHook
-
-    subject, body = complaint(broken)
-    with SmtpHook() as hook:
-        hook.send_email_smtp(to=settings.alert_email(), subject=subject, html_content=body)

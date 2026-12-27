@@ -21,13 +21,18 @@ final case class JobResult(
     details: Map[String, JsonNode] = Map.empty
 ) {
 
+  /** The checks that stop the pipeline. */
   def blockingFailures: Seq[CheckResult] = checks.filter(c => !c.passed && c.severity == Severity.Blocking)
 
+  /** For people and for the scorecard. Airflow only looks at the exit code. */
   def status: String = if (blockingFailures.isEmpty) "OK" else "DQ_FAILED"
 
+  /** See ADR-0007. */
   def exitCode: Int = if (blockingFailures.isEmpty) ExitCode.Ok else ExitCode.BlockingDataQuality
 
-  /** @param inputs
+  /** The result line.
+    *
+    * @param inputs
     *   the tables that the job has read, see [[Lineage]]
     */
   def json(job: String, durationMs: Long, inputs: Seq[String] = Nil, outputs: Seq[String] = Nil): String = {
@@ -61,6 +66,7 @@ final case class JobResult(
   }
 }
 
+/** What the container tells Airflow (ADR-0007). */
 object ExitCode {
   val Ok = 0
   val NoNewData = 10

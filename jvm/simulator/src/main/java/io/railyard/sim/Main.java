@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
@@ -31,6 +33,8 @@ import picocli.CommandLine.Spec;
 @Command(name = "railyard-sim", description = "Simulates a freight network and the feeds it produces.")
 public final class Main {
 
+    private static final Logger LOG = LoggerFactory.getLogger(Main.class);
+
     private final Map<String, String> environment;
     private final Clock clock;
 
@@ -42,18 +46,23 @@ public final class Main {
         this.clock = clock;
     }
 
+    /** Ends the JVM with the exit code of the command. */
     public static void main(String[] args) {
         System.exit(commandLine(System.getenv(), Clock.systemUTC()).execute(args));
     }
 
+    /** The command line, with everything that a test wants to replace. */
     static CommandLine commandLine(Map<String, String> environment, Clock clock) {
         return new CommandLine(new Main(environment, clock))
                 .setCaseInsensitiveEnumValuesAllowed(true)
                 .setExecutionExceptionHandler((problem, command, parsed) -> {
                     command.getErr().println(problem.getMessage());
-                    return problem instanceof IllegalArgumentException
-                            ? CommandLine.ExitCode.USAGE
-                            : CommandLine.ExitCode.SOFTWARE;
+                    if (problem instanceof IllegalArgumentException) {
+                        // Whoever has asked for something impossible needs the sentence, not the stack.
+                        return CommandLine.ExitCode.USAGE;
+                    }
+                    LOG.error("{} failed", command.getCommandName(), problem);
+                    return CommandLine.ExitCode.SOFTWARE;
                 });
     }
 
@@ -83,6 +92,7 @@ public final class Main {
         }
     }
 
+    /** A scenario without waiting. The same arguments always write the same bytes. */
     @Command(name = "generate", description = "Publishes a whole scenario at once, to the servers or to a directory.")
     int generate(
             @CommandLine.Mixin Selection selection,
@@ -102,6 +112,7 @@ public final class Main {
         return finish(dispatch);
     }
 
+    /** A scenario in its own time, for demonstrations. Ends with the scenario. */
     @Command(name = "run", description = "Plays a scenario that starts today on the real clock, or faster.")
     int run(
             @CommandLine.Mixin Selection selection,
@@ -115,6 +126,7 @@ public final class Main {
         return finish(dispatch);
     }
 
+    /** How the container runs. Ends when somebody stops it. */
     @Command(name = "serve", description = "Waits for scenarios on an HTTP API. Used by ry03_scenario_dispatcher.")
     int serve(@Option(names = "--port", defaultValue = "8080") int port) throws IOException, InterruptedException {
         Endpoints endpoints = Endpoints.fromEnvironment(environment);
@@ -124,6 +136,7 @@ public final class Main {
             return dispatch.summary();
         })) {
             out().println("listening on port " + api.port());
+            LOG.info("waiting for scenarios on port {}", api.port());
             Thread.currentThread().join();
         }
         return CommandLine.ExitCode.OK;

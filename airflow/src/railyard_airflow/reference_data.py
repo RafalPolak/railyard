@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import logging
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -25,8 +26,12 @@ from airflow.sdk.exceptions import (
 from psycopg import sql
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
+from railyard_airflow.hooks import stores
+from railyard_airflow.hooks.landing import Landing
+
+log = logging.getLogger(__name__)
+
 SOURCE = "ftp_registry"
-LANDING_BUCKET = "railyard-landing"
 MAX_REPORTED_ERRORS = 10
 
 
@@ -34,6 +39,7 @@ MAX_REPORTED_ERRORS = 10
 
 
 def _known_timezone(name: str) -> str:
+    """A wrong time zone would shift every local time of a place, and nobody would notice."""
     if name not in available_timezones():
         raise ValueError("not an IANA time zone")
     return name
@@ -45,10 +51,14 @@ Positive = Annotated[float, Field(gt=0)]
 
 
 class Row(BaseModel):
+    """A row of any reference file. A column that nobody knows is a mistake."""
+
     model_config = ConfigDict(extra="forbid")
 
 
 class Location(Row):
+    """A place on the network, with our own number for it."""
+
     location_id: Annotated[int, Field(gt=0)]
     name: Text
     country: Country
@@ -60,12 +70,16 @@ class Location(Row):
 
 
 class LocationXref(Row):
+    """What others call a place. Every code system has a name of its own for it."""
+
     code_system: Literal["TAF", "TIPLOC", "PARTNER_B"]
     code: Text
     location_id: Annotated[int, Field(gt=0)]
 
 
 class WagonType(Row):
+    """A kind of wagon: how heavy and how long it is, and what it can carry."""
+
     type_code: Text
     description: Text
     tare_t: Positive
@@ -74,12 +88,16 @@ class WagonType(Row):
 
 
 class RailwayUndertaking(Row):
+    """A company that runs trains or keeps wagons."""
+
     ru_code: Annotated[str, Field(pattern="^[A-Z]{2}$")]
     name: Text
     country: Country
 
 
 class DelayCode(Row):
+    """A cause of delay, and who has to answer for it."""
+
     cause_code: Annotated[str, Field(pattern="^[1235689][0-9]$")]
     cause_group: Literal["OPERATIONS", "INFRASTRUCTURE", "ROLLING_STOCK", "EXTERNAL", "SECONDARY"]
     description: Text
@@ -88,12 +106,15 @@ class DelayCode(Row):
 
 @dataclass(frozen=True)
 class Table:
+    """A table in schema ``ref``, and what a row of its file has to look like."""
+
     name: str
     model: type[Row]
     key: tuple[str, ...]
 
     @property
     def columns(self) -> list[str]:
+        """In the order of the file, which is also that of the table."""
         return list(self.model.model_fields)
 
 
@@ -111,6 +132,8 @@ TABLES: dict[str, Table] = {
 
 
 class RefFile(BaseModel):
+    """What the manifest says about one file."""
+
     table: str
     path: Annotated[str, Field(pattern=r"^[a-z_]+\.csv$")]
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
@@ -119,6 +142,8 @@ class RefFile(BaseModel):
 
 
 class Manifest(BaseModel):
+    """The list of files. The registry writes it last, so what it names is there."""
+
     schema_version: Literal[1]
     files: list[RefFile]
 
@@ -127,6 +152,7 @@ class Manifest(BaseModel):
 
 
 def parse_manifest(content: bytes) -> list[RefFile]:
+    """The files in the manifest. Each table has to be there once."""
     try:
         files = Manifest.model_validate_json(content).files
     except ValidationError as error:
@@ -172,10 +198,12 @@ def parse_rows(table: Table, file: RefFile, content: bytes) -> list[Row]:
 
 
 def landing_key(file: RefFile, received: date) -> str:
+    """The same place as for all other files that come in, see ``receiving.transfer``."""
     return f"inbox/source={SOURCE}/dt={received.isoformat()}/{file.sha256}__{file.path}"
 
 
 def staging_sql(table: Table) -> sql.Composed:
+    """An empty copy of the table that lives as long as the transaction."""
     return sql.SQL(
         "CREATE TEMP TABLE staging ON COMMIT DROP AS SELECT {columns} FROM ref.{table} WITH NO DATA"
     ).format(columns=_identifiers(table.columns), table=sql.Identifier(table.name))
@@ -212,6 +240,7 @@ def deactivate_sql(table: Table) -> sql.Composed:
 
 
 def _identifiers(names: Iterable[str], relation: str | None = None) -> sql.Composed:
+    """Column names for SQL, properly quoted: ``"live"."name", "live"."country"``."""
     prefix = (relation,) if relation else ()
     return sql.SQL(", ").join(sql.Identifier(*prefix, name) for name in names)
 
@@ -238,15 +267,18 @@ REGISTER = """
 
 
 def download(path: str) -> bytes:
+    """One small file from the registry's folder."""
     from airflow.providers.ftp.hooks.ftp import FTPHook
 
     buffer = io.BytesIO()
     with FTPHook(ftp_conn_id=SOURCE) as hook:
         hook.retrieve_file(f"ref/{path}", buffer)
+    log.info("ref/%s: %s bytes from %s", path, len(buffer.getvalue()), SOURCE)
     return buffer.getvalue()
 
 
 def fetch_manifest() -> list[dict[str, Any]]:
+    """What the registry offers today. Nothing at all is normal on a brand-new stack."""
     try:
         content = download("manifest.json")
     except error_perm as error:
@@ -257,17 +289,15 @@ def fetch_manifest() -> list[dict[str, Any]]:
 
 
 def detect_changes(files: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    from airflow.providers.postgres.hooks.postgres import PostgresHook
-
-    loaded = dict(PostgresHook(postgres_conn_id="warehouse").get_records(LOADED, (SOURCE,)))
-    return changed_files((RefFile(**file) for file in files), loaded)
+    """The files that differ from what is loaded. Nothing skips the rest of the DAG."""
+    loaded = dict(stores.warehouse().get_records(LOADED, (SOURCE,)))
+    changed = changed_files((RefFile(**file) for file in files), loaded)
+    log.info("changed since the last load: %s", ", ".join(sorted(changed)) or "nothing")
+    return changed
 
 
 def load(name: str, changed: Mapping[str, Mapping[str, Any]], dag_run: Any) -> int:
     """Land and load one file. The table and its registry entry change together or not at all."""
-    from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-    from airflow.providers.postgres.hooks.postgres import PostgresHook
-
     if name not in changed:
         raise AirflowSkipException(f"{name} has not changed")
     table, file = TABLES[name], RefFile(**changed[name])
@@ -275,25 +305,34 @@ def load(name: str, changed: Mapping[str, Mapping[str, Any]], dag_run: Any) -> i
     rows = parse_rows(table, file, content)
 
     key = landing_key(file, dag_run.run_after.date())
-    S3Hook(aws_conn_id="object_store").load_bytes(content, key, LANDING_BUCKET, replace=True)
+    uri = Landing().store(io.BytesIO(content), key)
 
     registry_entry = (
         file.sha256,
         SOURCE,
         file.path,
         len(content),
-        f"s3://{LANDING_BUCKET}/{key}",
+        uri,
         dag_run.dag_id,
         dag_run.run_id,
     )
     # Leaving the connection's block commits, or rolls back after an error.
-    warehouse = PostgresHook(postgres_conn_id="warehouse").get_conn()
-    with warehouse as connection, connection.cursor() as cursor:
+    with stores.warehouse().get_conn() as connection, connection.cursor() as cursor:
         cursor.execute(staging_sql(table))
         with cursor.copy("COPY staging FROM STDIN") as copy:
             for row in rows:
                 copy.write_row(tuple(row.model_dump().values()))
         cursor.execute(upsert_sql(table))
+        written = cursor.rowcount
         cursor.execute(deactivate_sql(table))
+        retired = cursor.rowcount
         cursor.execute(REGISTER, registry_entry)
+    log.info(
+        "ref.%s: %s rows in %s, %s new or changed, %s retired",
+        name,
+        len(rows),
+        file.path,
+        written,
+        retired,
+    )
     return len(rows)

@@ -52,6 +52,7 @@ final class Simulation {
     private static final double BAD_ORDER = 0.005;
     private static final String LATE_CONNECTION = "91";
 
+    /** Something that will happen. The order decides between actions at the same moment, so that every run is alike. */
     private record Action(Instant at, long order, Runnable effect) {}
 
     /** A wagon on its way. */
@@ -100,6 +101,7 @@ final class Simulation {
         this.trainDraws = Rng.of(seed, "trains");
     }
 
+    /** Plays the whole time and returns what has happened. */
     static History run(Network network, Timetable timetable, Scenario scenario, LocalDate start, int days, long seed) {
         Instant from = start.atStartOfDay(network.timezone()).toInstant();
         Instant to = start.plusDays(days).atStartOfDay(network.timezone()).toInstant();

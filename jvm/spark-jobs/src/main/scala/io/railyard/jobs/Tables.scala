@@ -9,6 +9,7 @@ import org.apache.spark.sql.types.StructType
 
 // Bronze: one row per record of a file, typed but not judged. The first columns say where it came from.
 
+/** A schedule as one timetable file has stated it. */
 final case class TimetableRow(
     _source: String,
     _file_sha256: String,
@@ -56,6 +57,7 @@ final case class WagonMovementRow(
     reported_local: Option[LocalDateTime]
 )
 
+/** One statement about the cause of one delay. A later version replaces it. */
 final case class DelayReportRow(
     _source: String,
     _file_sha256: String,
@@ -74,7 +76,9 @@ final case class DelayReportRow(
     recorded_at: Instant
 )
 
-/** @param stage
+/** A record of a file that could not be used.
+  *
+  * @param stage
   *   which step refused the record: `parse`, or the name of a silver job
   */
 final case class RejectRow(
@@ -90,6 +94,7 @@ final case class RejectRow(
 
 // Silver: one meaning, whoever reported it. Locations are ours, times are UTC.
 
+/** A schedule of the current timetable. For one train there can be a permanent one and changes to it. */
 final case class ScheduleRow(
     schedule_uid: String,
     valid_from: LocalDate,
@@ -101,6 +106,7 @@ final case class ScheduleRow(
     announced_at: LocalDateTime
 )
 
+/** A stop of a schedule, with printed clock times in seconds after midnight. */
 final case class ScheduleStopRow(
     schedule_uid: String,
     valid_from: LocalDate,
@@ -112,7 +118,9 @@ final case class ScheduleStopRow(
     pass_s: Option[Int]
 )
 
-/** @param planned_arrival_ts
+/** A stop of a train that runs on one day, on the time line.
+  *
+  * @param planned_arrival_ts
   *   at a stop that is only passed, the same as the departure
   */
 final case class EffectiveStopRow(
@@ -141,7 +149,9 @@ final case class WagonReportRow(
     reported_ts: Instant
 )
 
-/** @param source
+/** What has happened to a wagon, once, however many partners have reported it.
+  *
+  * @param source
   *   the partner whose version of the event we believe
   * @param reporters
   *   how many partners reported it
@@ -192,6 +202,7 @@ final case class TrainRunningRow(
     reported_at: Instant
 )
 
+/** The same as [[RejectRow]] for a message, which has a place in a topic instead of a file. */
 final case class MessageRejectRow(
     _topic_id: String,
     _kafka_partition: Int,
@@ -262,6 +273,7 @@ final case class ConsignmentRow(
     updated_at: Instant
 )
 
+/** One hour at one place. A value that the service does not know is missing. */
 final case class WeatherRow(
     location_id: Int,
     hour_utc: Instant,
@@ -294,7 +306,9 @@ final case class YardDayRow(
     inferred: Long
 )
 
-/** @param wagons_avg
+/** One track of a yard in one hour.
+  *
+  * @param wagons_avg
   *   wagons on the track, averaged over the hour
   */
 final case class TrackHourRow(
@@ -322,6 +336,7 @@ final case class TrainRow(
     outcome: String
 )
 
+/** How punctual the trains of one company were on one route and day. */
 final case class OtpDayRow(
     service_date: LocalDate,
     ru_code: Option[String],
@@ -360,6 +375,7 @@ final case class DelayCauseRow(
     bad_weather: Option[Boolean]
 )
 
+/** The minutes that one group of causes has cost on one day. */
 final case class DelayDayRow(
     service_date: LocalDate,
     kind: String,
@@ -402,6 +418,7 @@ final case class WagonEtaRow(
     risk_reason: Option[String]
 )
 
+/** The result of one check in one run, for good. The warehouse has the same for a shorter time. */
 final case class DqResultRow(
     run_id: String,
     checked_at: Instant,
@@ -413,8 +430,10 @@ final case class DqResultRow(
     expected: String
 )
 
+/** Every table of the lake, in one place: its name, its columns and how it is partitioned. */
 object Tables {
 
+  /** The columns are those of the case class, so code and table cannot differ. */
   private def table[T <: Product: TypeTag](name: String, partitioning: String*): LakeTable = {
     // Scala's Int cannot be null and Iceberg would enforce that. What may be missing is a matter for the checks.
     val nullable = StructType.fromDDL(Encoders.product[T].schema.toDDL.replace(" NOT NULL", ""))

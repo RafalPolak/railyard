@@ -38,6 +38,7 @@ public record Timetable(List<TrainPath> permanent, List<Change> changes) {
     private static final double SECOND_THOUGHTS = 0.25;
     private static final double EXTRA_TRAIN = 0.4;
 
+    /** The trains of the network, with random changes for each day. */
     static Timetable plan(Network network, LocalDate start, int days, long seed) {
         List<TrainPath> permanent = network.trainPaths();
         List<Change> changes = new ArrayList<>();
@@ -87,6 +88,7 @@ public record Timetable(List<TrainPath> permanent, List<Change> changes) {
 
     /** The changes that count on a day, after everything announced until then has been applied in order. */
     public Collection<Change> inForce(LocalDate asOf) {
+        /** A later change replaces an earlier one of the same train, day and kind. */
         record Key(String uid, LocalDate date, Stp stp) {}
         Map<Key, Change> state = new LinkedHashMap<>();
         for (Change change : changes) {

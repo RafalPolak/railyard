@@ -18,3 +18,6 @@ is believed. All reports stay in `silver.wagon_event_report`.
 
 **Late data.** The days that got new reports are computed again from all their reports, so order and
 repetition make no difference. The asset event names these days in `affected_dates`.
+
+**Too late.** What was reported more than seven days after it happened is refused, or old files that somebody sends again
+would make every run compute the past. Whoever wants these reports asks for their days with `ry16`, which takes them all.

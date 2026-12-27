@@ -15,11 +15,11 @@ import org.apache.kafka.common.TopicPartition
 import org.apache.spark.sql.{Column, DataFrame, SparkSession}
 import org.apache.spark.sql.expressions.Window
 import org.apache.spark.sql.functions._
-import org.slf4j.LoggerFactory
 
 /** Messages of the train describer: every schema version in, one shape out. */
 private[jobs] object TrainRunningMessage {
 
+  /** What every version of the message says, in our own types. */
   final case class Passing(
       messageId: String,
       train: TrainUid,
@@ -31,11 +31,16 @@ private[jobs] object TrainRunningMessage {
 
   private val EventTypes = Set("DEPARTURE", "ARRIVAL", "PASS", "CANCELLED")
 
-  /** @param version
+  /** Reads one message, or says why it cannot be read.
+    *
+    * @param version
     *   from the `schema-version` header; null if there is none
+    * @param value
+    *   null if the message has none. Kafka allows that, and it must not stop us
     */
   def parse(version: String, value: Array[Byte]): Either[String, Passing] =
     for {
+      _ <- Either.cond(value != null, (), "empty")
       json <- Try(new ObjectMapper().readTree(value)).toEither.left.map(_ => "not JSON")
       latest <- upcast(version, json)
       passing <- Try(read(latest)).toEither.left.map(_.getMessage)
@@ -91,8 +96,6 @@ object TrainRunningStream extends SparkJob {
   /** Per partition and run, so that a long backlog is worked off in portions that fit into memory. */
   private val MostMessages = 200000L
 
-  private val log = LoggerFactory.getLogger(getClass)
-
   /** With the field names that Spark's Kafka sink insists on. */
   final case class Header(key: String, value: Array[Byte])
 
@@ -108,6 +111,9 @@ object TrainRunningStream extends SparkJob {
     // no news, silver would be skipped, and on a quiet topic these trains would never learn how late they were.
     if (ranges.forall(range => range.from == range.to) && TrainRunningSilver.plannedMeanwhile(spark).isEmpty)
       throw new NoNewData(s"no new messages in $topic")
+    ranges
+      .filter(range => range.from < range.to)
+      .foreach(range => log.info(s"$topic/${range.partition}: offsets ${range.from} to ${range.to - 1}"))
 
     Lineage.reads("kafka", topic)
     val asOf = context.args.asOf
@@ -142,7 +148,7 @@ object TrainRunningStream extends SparkJob {
             )
             (Option(row), None: Option[MessageRejectRow], key, value)
           case Left(problem) =>
-            val raw = new String(value, StandardCharsets.UTF_8)
+            val raw = Option(value).fold("")(new String(_, StandardCharsets.UTF_8))
             val reason = DataError.Reason.INVALID_FIELD.name
             (
               None: Option[TrainRunningRow],
@@ -157,6 +163,7 @@ object TrainRunningStream extends SparkJob {
     val rejects = outcomes.filter(_._2.isDefined)
     val rejected = rejects.count()
     if (rejected > 0) {
+      log.warn(s"$rejected messages cannot be read, they go to ${context.args.required("dead_letters")}")
       // First the dead letters: if the job stops in between, they are sent twice rather than never.
       rejects
         .map { case (_, reject, key, value) =>
@@ -197,7 +204,12 @@ object TrainRunningStream extends SparkJob {
   private def offsets(topic: String, ranges: Seq[Range])(which: Range => Long): String =
     s"""{"$topic": {${ranges.map(range => s""""${range.partition}": ${which(range)}""").mkString(", ")}}}"""
 
-  /** What is in the topic beyond the watermark. */
+  /** What is in the topic beyond the watermark.
+    *
+    * @throws IllegalStateException
+    *   if the topic ends before the watermark. Then the broker has lost messages, and new ones will get
+    *   offsets that we believe to have read. Going on would lose them without a sound
+    */
   private def newMessages(context: JobContext, topic: String): (String, Seq[Range]) = {
     val settings = new Properties()
     settings.put("bootstrap.servers", context.setting("KAFKA_BOOTSTRAP"))
@@ -229,9 +241,13 @@ object TrainRunningStream extends SparkJob {
         .map { partition =>
           val number = partition.partition
           val next = known.path(number.toString).asLong(0)
+          if (next > end(number))
+            throw new IllegalStateException(
+              s"$partition ends at offset ${end(number)}, but we have read up to $next: the broker has lost messages"
+            )
           val from = math.max(next, oldest(number))
           if (next > 0 && from > next)
-            log.error(s"messages $next to ${from - 1} of $partition expired before we read them")
+            log.error(s"$partition: messages $next to ${from - 1} have expired before we have read them")
           Range(number, from, math.min(end(number), from + MostMessages))
         }
         .sortBy(_.partition)
@@ -255,6 +271,8 @@ object TrainRunningSilver extends SparkJob {
 
   override def run(context: JobContext): JobResult = {
     val replanned = plannedMeanwhile(context.spark).sorted
+    if (replanned.nonEmpty)
+      log.info(s"the timetable of ${replanned.mkString(", ")} has come after its trains")
     val result = rebuild(context, (context.args.dates("affected_dates") ++ replanned).distinct.sorted)
     val days = JsonNodeFactory.instance.arrayNode()
     replanned.foreach(day => days.add(day.toString))
@@ -321,18 +339,27 @@ object TrainRunningSilver extends SparkJob {
     */
   private[jobs] def plannedMeanwhile(spark: SparkSession): Seq[LocalDate] = {
     import spark.implicits._
-    val schedule = Tables.ScheduleEffective.read(spark)
-    Tables.TrainPassing
+    val withoutPlan = Tables.TrainPassing
       .read(spark)
       .where($"planned_ts".isNull)
       .select("train_uid", "service_date")
       .distinct()
-      .join(schedule.select("train_uid").distinct(), "train_uid")
-      .select("service_date")
-      .distinct()
-      .as[LocalDate]
+      .as[(String, LocalDate)]
       .collect()
       .toSeq
+    // Nearly always there are none, and then nobody has to look at the timetable.
+    if (withoutPlan.isEmpty) Nil
+    else {
+      val schedule = Tables.ScheduleEffective.read(spark).select("train_uid").distinct()
+      withoutPlan
+        .toDF("train_uid", "service_date")
+        .join(schedule, "train_uid")
+        .select("service_date")
+        .distinct()
+        .as[LocalDate]
+        .collect()
+        .toSeq
+    }
   }
 
   /** One row per train, place and kind of event, next to its plan. */

@@ -15,6 +15,8 @@ from railyard_airflow.operators.remote_files import RemoteFilesSensor
 
 
 def receiving_dag(source: Source) -> None:
+    """The same DAG for every server. What differs is in the configuration."""
+
     @dag(
         dag_id=f"ry04_receiving__{source.name}",
         schedule=source.schedule,
@@ -30,11 +32,19 @@ def receiving_dag(source: Source) -> None:
         ),
     )
     def pipeline():
+        """Wait, compare, copy, book, clear."""
+
         @task.short_circuit
         def list_new_files(files: list[dict]) -> list[list[dict]]:
+            """Leaves out what we have received before, by name, size and time."""
             return receiving.new_batches(source, files)
 
-        @task(pool=source.name, map_index_template="{{ map_label }}")
+        # Airflow does not pass the docstring of a mapped task on, so it is an argument here.
+        @task(
+            pool=source.name,
+            map_index_template="{{ map_label }}",
+            doc_md="Copies up to 40 files to the landing zone, under a key with their hash.",
+        )
         def transfer(batch: list[dict], dag_run=None) -> list[dict]:
             from airflow.sdk import get_current_context
 
@@ -43,6 +53,7 @@ def receiving_dag(source: Source) -> None:
 
         @task(outlets=[assets.INBOX])
         def register_files(deliveries, dag_run=None, outlet_events=None) -> int:
+            """Books the files, and wakes `ry05` if any of them is new."""
             new = receiving.register(source, deliveries, dag_run)
             outlet_events[assets.INBOX].extra = {"source": source.name, "new_files": new}
             return new
@@ -51,10 +62,15 @@ def receiving_dag(source: Source) -> None:
         # But not after an empty server, when everything before is skipped.
         @task(pool=source.name, trigger_rule="none_failed_min_one_success")
         def archive_remote(files: list[dict], dag_run=None) -> int:
+            """Moves the files to the archive folder of the partner's server."""
             return receiving.archive(source, files, dag_run.run_after.date())
 
         files = RemoteFilesSensor(
-            task_id="wait_for_files", source=source, poke_interval=10, timeout=30
+            task_id="wait_for_files",
+            doc_md="Waits up to half a minute for complete files. None: the run is skipped.",
+            source=source,
+            poke_interval=10,
+            timeout=30,
         ).output
         registered = register_files(transfer.expand(batch=list_new_files(files)))
         if source.post_action == "archive":

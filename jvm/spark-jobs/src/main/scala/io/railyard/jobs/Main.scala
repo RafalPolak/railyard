@@ -36,6 +36,7 @@ object Main {
       OutboundExtract
     )
 
+  /** The exit code says what Airflow has to do next (ADR-0007). */
   def main(args: Array[String]): Unit =
     sys.exit(new JobRunner(jobs, JobRunner.lakeContext).run(args.toSeq, sys.env, System.out))
 }

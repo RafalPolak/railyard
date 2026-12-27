@@ -20,6 +20,9 @@ validate_request → choose_way ─┬→ open_branches → (replay_files) → r
 **Nobody sees anything before `publish`.** All jobs write to hidden branches of the tables (ADR-0016). If a day loses more
 rows than *Loss that is plausible*, or breaks a blocking check, the branches are dropped.
 
+**Wagon movements that came too late** for the daily run (more than seven days) count here. So the first reprocessing of a day
+can add a few, although nothing else has changed.
+
 **The results follow by themselves.** `announce` tells which days have changed, and the gold DAGs compute these again.
 
 **If somebody else has written** to one of the tables in the meantime, `publish` refuses: the draft does not know about it. Start

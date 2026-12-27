@@ -24,6 +24,11 @@ landing:
 warehouse:
   - { table: ops.health_check, column: checked_at, days: 90 }
   - { table: mart.dq_scorecard, column: checked_at, days: 90 }
+  # The results of checks belong to a run of a job, so they have to go first.
+  - { table: ops.dq_results, column: checked_at, days: 180 }
+  - { table: ops.job_runs, column: finished_at, days: 365 }
+  # ops.file_registry, ops.file_receipt and ops.delivery_ledger stay forever: they are how we know that we have
+  # received or sent something before. So does ops.reprocessing_log: who has changed the past, and why.
 
 # What ry04 has moved to the archive folders of the partners' servers
 remote_archive_days: 30

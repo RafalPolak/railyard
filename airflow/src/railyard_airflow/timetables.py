@@ -28,11 +28,13 @@ class FreightWorkingDayTimetable(Timetable):  # type: ignore[misc]
 
     @property
     def summary(self) -> str:
+        """What the UI shows as the schedule."""
         return f"working days {self.at:%H:%M}"
 
     # --- The calendar --------------------------------------------------------------------------
 
     def is_working_day(self, day: date) -> bool:
+        """Monday to Friday, except holidays."""
         return day.weekday() < 5 and day not in self.holidays
 
     def _on(self, day: date) -> DateTime:
@@ -43,6 +45,7 @@ class FreightWorkingDayTimetable(Timetable):  # type: ignore[misc]
         return local.in_timezone("UTC")
 
     def _next(self, after: DateTime) -> DateTime:
+        """The first one that is later than ``after``."""
         day = after.in_timezone(self.timezone).date()
         while not (self.is_working_day(day) and self._on(day) > after):
             day += timedelta(days=1)
@@ -63,6 +66,7 @@ class FreightWorkingDayTimetable(Timetable):  # type: ignore[misc]
     # --- What Airflow asks ---------------------------------------------------------------------
 
     def infer_manual_data_interval(self, *, run_after: DateTime) -> DataInterval:
+        """Somebody has pressed the button: the last interval that is complete."""
         return self.interval_until(run_after)
 
     def next_dagrun_info(
@@ -71,6 +75,7 @@ class FreightWorkingDayTimetable(Timetable):  # type: ignore[misc]
         last_automated_data_interval: DataInterval | None,
         restriction: TimeRestriction,
     ) -> DagRunInfo | None:
+        """The interval after the last one. Without catchup, old ones are left out."""
         if last_automated_data_interval is not None:
             start = last_automated_data_interval.end
         elif restriction.earliest is not None:
@@ -86,6 +91,7 @@ class FreightWorkingDayTimetable(Timetable):  # type: ignore[misc]
     # --- Airflow stores DAGs as JSON -----------------------------------------------------------
 
     def serialize(self) -> dict[str, Any]:
+        """Everything that ``__init__`` needs, as plain JSON."""
         return {
             "timezone": self.timezone,
             "at": self.at.isoformat(),
@@ -94,6 +100,7 @@ class FreightWorkingDayTimetable(Timetable):  # type: ignore[misc]
 
     @classmethod
     def deserialize(cls, data: dict[str, Any]) -> FreightWorkingDayTimetable:
+        """The reverse of ``serialize``."""
         return cls(
             timezone=data["timezone"],
             at=time.fromisoformat(data["at"]),

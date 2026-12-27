@@ -4,13 +4,17 @@ target-version = "py312"
 src = ["airflow/src", "airflow/tests", "e2e", "scripts"]
 
 [lint]
-# AIR: Airflow 3 anti-patterns. DTZ: no naive datetimes. S: security.
-select = ["AIR", "B", "C4", "DTZ", "E", "F", "I", "N", "PT", "PTH", "RUF", "S", "SIM", "UP", "W"]
+# AIR: Airflow 3 anti-patterns. D1: everything has a docstring. DTZ: no naive datetimes. G: log lines are not put
+# together before anybody knows whether they are wanted. S: security.
+select = ["AIR", "B", "C4", "D1", "DTZ", "E", "F", "G", "I", "N", "PT", "PTH", "RUF", "S", "SIM", "UP", "W"]
+# Special methods and constructors do what they always do. If not, their class says so.
+ignore = ["D105", "D107"]
 
 [lint.per-file-ignores]
 # Tests assert, their passwords are fake, and FTP is one of the things they test.
-"{airflow/tests,e2e}/**" = ["S101", "S105", "S106", "S321"]
+# The name of a test says what it is about.
+"{airflow/tests,e2e}/**" = ["D1", "S101", "S105", "S106", "S321"]
 # Standard library unittest on purpose, so that nothing needs installing on the host.
-"scripts/test_*.py" = ["PT009"]
+"scripts/test_*.py" = ["D1", "PT009"]
 # Spikes are assertion scripts that also exercise plain FTP.
-"spikes/**" = ["PT017", "S101", "S321"]
+"spikes/**" = ["D1", "PT017", "S101", "S321"]

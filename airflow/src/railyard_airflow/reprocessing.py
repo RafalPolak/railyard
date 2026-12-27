@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from html import escape
@@ -11,9 +12,15 @@ from typing import Any
 from airflow.sdk import Param
 from airflow.sdk.exceptions import AirflowFailException
 
+from railyard_airflow import mails
+from railyard_airflow.hooks import stores
+
+log = logging.getLogger(__name__)
+
 DOMAINS = ["wagon_events", "delay_reports", "timetables", "train_running"]
 REBUILD, REPLAY, GOLD, UNDO = "rebuild_silver", "replay_from_landing", "rebuild_gold", "undo"
 MODES = [REBUILD, REPLAY, GOLD, UNDO]
+#: More at once would block the other pipelines for hours. Ask twice.
 MOST_DAYS = 31
 
 BEGIN = """
@@ -39,6 +46,7 @@ EARLIER = """
 
 
 def params() -> dict[str, Param]:
+    """The trigger form. What does not fit is refused before a run even exists."""
     day = {"type": "string", "format": "date"}
     return {
         "domain": Param("wagon_events", type="string", enum=DOMAINS, title="What"),
@@ -78,23 +86,27 @@ def params() -> dict[str, Param]:
     }
 
 
-def _warehouse() -> Any:
-    from airflow.providers.postgres.hooks.postgres import PostgresHook
-
-    return PostgresHook(postgres_conn_id="warehouse")
-
-
 def open_request(values: Mapping[str, Any], run_id: str) -> dict[str, Any]:
     """Checks the request and opens its record. A wrong request leaves no record."""
     request = (
         _undo(values) if values["mode"] == UNDO else validate(values, datetime.now(UTC).date())
     )
     record = {**request, "run_id": run_id, "first": request["days"][0], "last": request["days"][-1]}
-    _warehouse().run(BEGIN, parameters=record)
+    stores.warehouse().run(BEGIN, parameters=record)
+    log.info(
+        "%s of %s for %s to %s, dry run: %s. Reason: %s",
+        request["mode"],
+        request["domain"],
+        record["first"],
+        record["last"],
+        request["dry_run"],
+        request["reason"],
+    )
     return request
 
 
 def validate(values: Mapping[str, Any], today: date) -> dict[str, Any]:
+    """The request with its days spelled out. Names all mistakes at once."""
     problems = []
     if len(values["reason"].strip()) < 10:
         problems.append("say why, in at least ten characters")
@@ -118,7 +130,8 @@ def validate(values: Mapping[str, Any], today: date) -> dict[str, Any]:
 
 
 def _undo(values: Mapping[str, Any]) -> dict[str, Any]:
-    row = _warehouse().get_first(EARLIER, (values["undo_run"],))
+    """The request to take an earlier run back: its domain and days, and the snapshots before it."""
+    row = stores.warehouse().get_first(EARLIER, (values["undo_run"],))
     if row is None:
         raise AirflowFailException(f"there is no reprocessing {values['undo_run']!r}")
     domain, status, first, last, snapshots = row
@@ -165,14 +178,16 @@ def close_record(
     closed: Mapping[str, Any] | None,
     announced: Any,
 ) -> str:
+    """Writes down how the request has ended. Returns the status, also for the mail."""
     status = outcome(request, comparison, closed, announced)
     changes = json.dumps((comparison or {}).get("changes"))
     # Only what was published can be undone
     snapshots = (closed or {}).get("snapshots") if status == "COMMITTED" else None
-    hook = _warehouse()
+    hook = stores.warehouse()
     hook.run(END, parameters=(status, changes, json.dumps(snapshots), run_id))
     if status == "UNDONE":
         hook.run(TAKEN_BACK, parameters=(request["undone"],))
+    log.info("%s has ended as %s", run_id, status)
     return status
 
 
@@ -183,11 +198,6 @@ def mail(
     changes: Sequence[Mapping[str, Any]] = (comparison or {}).get("changes") or []
     problems: Sequence[str] = (comparison or {}).get("problems") or []
     columns = ("table", "day", "before", "after", "added", "removed")
-    rows = "".join(
-        "<tr>" + "".join(f"<td>{escape(str(row[name]))}</td>" for name in columns) + "</tr>"
-        for row in changes
-    )
-    header = "".join(f"<th>{name.capitalize()}</th>" for name in columns)
     meaning = {
         "COMMITTED": "Published. Results are being computed again.",
         "UNDONE": "The earlier state is back. Results are being computed again.",
@@ -199,7 +209,8 @@ def mail(
     body = f"<p>{request['mode']} of {request['domain']}, {request['days'][0]} to "
     body += f"{request['days'][-1]}: {escape(request['reason'])}</p><p>{meaning}</p>"
     body += "".join(f"<p>{escape(problem)}</p>" for problem in problems)
-    if rows:
-        body += f"<table><tr>{header}</tr>{rows}</table>"
+    if changes:
+        titles = [name.capitalize() for name in columns]
+        body += mails.table(titles, [[row[name] for name in columns] for row in changes])
     subject = f"[railyard] Reprocessing {request['domain']}: {status.replace('_', ' ').lower()}"
     return subject, body + f"<p>Run id: {escape(run_id)}</p>"

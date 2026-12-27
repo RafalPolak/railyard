@@ -29,10 +29,12 @@ def render(template: str) -> str:
 
 
 def settings(text: str) -> dict[str, str]:
+    """The settings in the text of an .env file. Comments are left out."""
     return dict(m.groups() for line in text.splitlines() if (m := SETTING.match(line)))
 
 
 def init_env(root: Path) -> str:
+    """Creates .env in this directory, or adds what is new. Returns what it has done."""
     template = (root / ".env.example").read_text(encoding="utf-8")
     # The comment header mentions the markers too, so only settings are rendered.
     lines = [render(line) if SETTING.match(line) else line for line in template.splitlines()]

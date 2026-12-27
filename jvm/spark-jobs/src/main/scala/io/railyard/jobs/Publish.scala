@@ -25,6 +25,7 @@ object Publish extends SparkJob {
   }
 }
 
+/** What the jobs behind the gold tables need to know about them. */
 private[jobs] object GoldTables {
 
   /** The column that says to which day a row belongs. */

@@ -37,6 +37,9 @@ import java.util.stream.StreamSupport;
 public final class CifParser implements FileParser<TimetableRecord> {
 
     private static final int RECORD_LENGTH = 80;
+    /** Enough to say how wrong a line is. Without a limit, a file without line ends would fill the memory. */
+    private static final int MOST_CHARACTERS = 1_000;
+
     /** Two-digit years mean this century. */
     private static final DateTimeFormatter YYMMDD = twoDigitYear("", "MMdd");
 
@@ -62,10 +65,12 @@ public final class CifParser implements FileParser<TimetableRecord> {
     /** A line with its number. Columns are counted from 1, as in the documentation of the format. */
     private record Line(long number, String text) {
 
+        /** The first two letters say what kind of record it is. */
         String type() {
             return text.substring(0, 2);
         }
 
+        /** Both ends included, as in the documentation of the format. */
         String columns(int first, int last) {
             return text.substring(first - 1, last);
         }
@@ -149,7 +154,7 @@ public final class CifParser implements FileParser<TimetableRecord> {
 
         private Line read() {
             try {
-                String text = reader.readLine();
+                String text = nextLine();
                 if (text == null) {
                     return null;
                 }
@@ -157,7 +162,7 @@ public final class CifParser implements FileParser<TimetableRecord> {
                 Line line = new Line(number, text);
                 if (text.length() != RECORD_LENGTH) {
                     // A short last line is an upload that stopped; anywhere else it is a broken file.
-                    boolean last = reader.readLine() == null;
+                    boolean last = nextLine() == null;
                     throw last
                             ? new ContractViolation(ContractViolation.Code.TRUNCATED, "line " + number + " is cut off")
                             : malformed(line, text.length() + " characters instead of " + RECORD_LENGTH);
@@ -166,6 +171,24 @@ public final class CifParser implements FileParser<TimetableRecord> {
             } catch (IOException unreadable) {
                 throw new UncheckedIOException(unreadable);
             }
+        }
+
+        /** Like {@link BufferedReader#readLine()}, but it gives up on a line that never ends. */
+        private String nextLine() throws IOException {
+            StringBuilder text = new StringBuilder();
+            int c = reader.read();
+            if (c < 0) {
+                return null;
+            }
+            for (; c >= 0 && c != '\n'; c = reader.read()) {
+                text.append((char) c);
+                if (text.length() > MOST_CHARACTERS) {
+                    throw new ContractViolation(
+                            ContractViolation.Code.MALFORMED, "line " + (number + 1) + " does not end");
+                }
+            }
+            boolean windows = !text.isEmpty() && text.charAt(text.length() - 1) == '\r';
+            return windows ? text.substring(0, text.length() - 1) : text.toString();
         }
 
         private static ContractViolation malformed(Line line, String problem) {

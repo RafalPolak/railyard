@@ -15,6 +15,8 @@ Column = Annotated[str, Field(pattern=r"^[a-z_]+$")]
 
 
 class _Config(BaseModel):
+    """Unknown keys are mistakes, and nobody changes the configuration at runtime."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
@@ -27,6 +29,8 @@ class Rows(_Config):
 
 
 class Lake(_Config):
+    """The tables of the lake: how far back one can go, and what is deleted."""
+
     #: Forecasts can be repeated and reprocessings undone for as long (ry14, ry16).
     keep_days: Annotated[int, Field(ge=7)]
     keep_snapshots: Annotated[int, Field(ge=10)]
@@ -53,11 +57,15 @@ class Lake(_Config):
 
 
 class Files(_Config):
+    """A folder of the landing zone."""
+
     prefix: Annotated[str, Field(pattern=r"^[a-z_]+/$")]
     days: Days
 
 
 class Retention(_Config):
+    """The whole file."""
+
     lake: Lake
     landing: tuple[Files, ...]
     warehouse: tuple[Rows, ...]
@@ -66,4 +74,5 @@ class Retention(_Config):
 
 
 def load(path: Path) -> Retention:
+    """A mistake in the file is an import error of the DAG and names the wrong field."""
     return Retention.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))

@@ -16,8 +16,10 @@ import software.amazon.awssdk.services.s3.S3Client;
 @FunctionalInterface
 public interface TruthStore {
 
+    /** Creates or replaces a file. The name may contain folders. */
     void put(String name, byte[] content) throws IOException;
 
+    /** On disk, for the golden data. */
     static TruthStore directory(Path root) {
         return (name, content) -> {
             Path file = root.resolve(name);
@@ -26,6 +28,7 @@ public interface TruthStore {
         };
     }
 
+    /** In a bucket of its own, which no pipeline has a reason to read. */
     static TruthStore s3(URI endpoint, String accessKey, String secretKey, String bucket) {
         return (name, content) -> {
             try (S3Client s3 = S3Client.builder()

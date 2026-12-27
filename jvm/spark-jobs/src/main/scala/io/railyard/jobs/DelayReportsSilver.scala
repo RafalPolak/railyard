@@ -57,6 +57,7 @@ object DelayReportsSilver extends SparkJob {
     result
   }
 
+  /** The report with our own number for its place, or the reason why it cannot be used. */
   private[jobs] def conform(
       report: DelayReportRow,
       crosswalk: Map[(String, String), Place]

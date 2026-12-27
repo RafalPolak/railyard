@@ -14,10 +14,14 @@ COPY --chown=airflow:root airflow/pyproject.toml /opt/railyard/
 COPY --chown=airflow:root airflow/src /opt/railyard/src
 RUN uv pip install --no-cache --no-deps --editable /opt/railyard
 
-COPY --chown=airflow:root docs/dags /opt/railyard/docs/dags
-COPY --chown=airflow:root infra/airflow/pools.json /opt/railyard/pools.json
-COPY --chown=airflow:root airflow/plugins /opt/airflow/plugins
-COPY --chown=airflow:root airflow/dags /opt/airflow/dags
+COPY docs/dags /opt/railyard/docs/dags
+COPY infra/airflow/pools.json /opt/railyard/pools.json
+COPY airflow/plugins /opt/airflow/plugins
+COPY airflow/dags /opt/airflow/dags
+# What Airflow reads and runs belongs to root, folders included, so that nothing that runs in here can change it.
+USER root
+RUN chown -R root:root /opt/railyard /opt/airflow/dags /opt/airflow/plugins \
+ && chmod -R u=rwX,go=rX /opt/railyard /opt/airflow/dags /opt/airflow/plugins
 # The user `airflow`, as in the base image. Written down, so that a change there cannot make us root.
 USER 50000
 

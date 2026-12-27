@@ -5,6 +5,7 @@ public final class ContractViolation extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
+    /** What is wrong with the file as a whole. */
     public enum Code {
         /** Nothing in it. */
         EMPTY,
@@ -12,6 +13,7 @@ public final class ContractViolation extends RuntimeException {
         UNRECOGNISED,
         /** Stops in the middle, for example after an interrupted upload. */
         TRUNCATED,
+        /** Letters that do not exist in the agreed encoding. */
         WRONG_ENCODING,
         /** Not the structure that was agreed. */
         MALFORMED
@@ -24,6 +26,7 @@ public final class ContractViolation extends RuntimeException {
         this.code = code;
     }
 
+    /** For machines. The message is for people. */
     public Code code() {
         return code;
     }

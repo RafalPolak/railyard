@@ -16,9 +16,12 @@ object PlannedTimes {
   /** Printed seconds after midnight. A stop has an arrival, a departure, or both. */
   final case class Clock(zone: ZoneId, arrival: Option[Int], departure: Option[Int])
 
+  /** The same stop on the time line. */
   final case class Planned(arrival: Option[Instant], departure: Option[Instant])
 
-  /** @param date
+  /** The times of one train on one day.
+    *
+    * @param date
     *   the day the train leaves its origin
     */
   def resolve(date: LocalDate, stops: Seq[Clock]): Seq[Planned] = {

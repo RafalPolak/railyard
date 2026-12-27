@@ -30,6 +30,8 @@ public final class TafXmlParser implements FileParser<WagonMovement> {
     public static final String NAMESPACE = "urn:railyard:taf:wagon-movement:";
     public static final String ROOT = "WagonMovementMessage";
     private static final String RECORD = "WagonMovement";
+    /** No real value comes near this. Without a limit, a value that never ends would fill the memory. */
+    private static final int MOST_CHARACTERS = 10_000;
 
     /** Without DTDs, so that a file cannot make us read other files or expand itself to gigabytes. */
     static XMLInputFactory secureFactory() {
@@ -95,7 +97,14 @@ public final class TafXmlParser implements FileParser<WagonMovement> {
                         depth++;
                         text.setLength(0);
                     }
-                    case XMLStreamConstants.CHARACTERS -> text.append(xml.getText());
+                    case XMLStreamConstants.CHARACTERS -> {
+                        text.append(xml.getText());
+                        if (text.length() > MOST_CHARACTERS) {
+                            int line = xml.getLocation().getLineNumber();
+                            throw new ContractViolation(
+                                    ContractViolation.Code.MALFORMED, "a value in line " + line + " does not end");
+                        }
+                    }
                     case XMLStreamConstants.END_ELEMENT -> {
                         depth--;
                         if (!text.isEmpty()) {

@@ -11,6 +11,10 @@ class ReprocessReplayTest extends ReprocessSuite {
 
   test("files are parsed again, and everything built on them is as if nothing had happened") {
     loadSilver(Harsh)
+    // What came too late for the daily run joins in the first time (ReprocessTest). From then on nothing changes.
+    val first = prepare("wagon_events")
+    rebuild("wagon_events", allDays)
+    finish("wagon_events", first)
     val silver =
       Seq("silver.wagon_event", "silver.delay_report", "silver.schedule_effective", "silver.train_running")
     val good = silver.map(name => name -> content(name)).toMap

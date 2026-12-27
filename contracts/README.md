@@ -1,7 +1,7 @@
 # Contracts
 
-What each feed looks like on the wire. The simulator is tested against these files, the parsers will be too, and
-neither side shares code with the other (ADR-0009). All formats are inspired by real standards and simplified.
+What each feed looks like on the wire. The simulator and the parsers are both tested against these files, and neither
+side shares code with the other (ADR-0009). All formats are inspired by real standards and simplified.
 
 | Contract | Feed | Notes |
 |---|---|---|

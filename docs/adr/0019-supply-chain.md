@@ -14,8 +14,13 @@
 - **The Spark distribution is reported and does not fail the scan.** About ninety findings are in the jars that Spark 4.1.4
   brings along. Only a new Spark can change them. What we can do is to give nobody a way to them: job containers publish no
   port, the driver listens on 127.0.0.1 only, and they reach nothing but the lake, the warehouse and the sources of their job.
+- **Jars by checksum** *(review)*: Iceberg and the Postgres driver, which we add to the Spark image, are compared with a known
+  SHA-256. They see every password of a job.
+- **Workflows are scanned too** *(review)*: `zizmor`, before every commit and in CI. It found a branch name that went straight
+  into a command. The checkout leaves no token on the disk.
 - **Fewer rights:** all services run with `no-new-privileges`; our own images also without any Linux capability, and so do job
-  containers. The user is written down in each Dockerfile, even where the base image has set it.
+  containers and *(review)* all services that can do without: only the databases, FTP, SFTP, the Docker proxy and SeaweedFS
+  need some. The user is written down in each Dockerfile, even where the base image has set it.
 
 ## Consequences
 - The scan runs every night, not for every change: new findings appear without anybody having changed anything, and they should

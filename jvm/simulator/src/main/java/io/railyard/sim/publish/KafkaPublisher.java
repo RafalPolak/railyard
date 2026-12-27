@@ -21,6 +21,7 @@ final class KafkaPublisher implements Publisher {
         this.producer = producer;
     }
 
+    /** Waits for all replicas, and gives up after half a minute instead of trying for ever. */
     static KafkaPublisher connect(String bootstrapServers) {
         return new KafkaPublisher(new KafkaProducer<>(
                 Map.of(

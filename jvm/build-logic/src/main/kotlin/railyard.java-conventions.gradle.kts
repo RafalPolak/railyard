@@ -1,6 +1,7 @@
-// Every Java module: Java 21, JUnit + jqwik, formatting, and the 95 % coverage gate (ADR-0010).
+// Every Java module: Java 21, JUnit + jqwik, formatting, comments, and the 95 % coverage gate (ADR-0010).
 plugins {
     `java-library`
+    checkstyle
     jacoco
     id("com.diffplug.spotless")
 }
@@ -31,6 +32,11 @@ tasks.test {
     systemProperty("junit.jupiter.execution.parallel.mode.default", "same_thread")
     systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "concurrent")
 }
+
+// config/checkstyle/checkstyle.xml: whatever others can use is explained. The name of a test says enough.
+checkstyle { toolVersion = version("checkstyle") }
+
+tasks.withType<Checkstyle>().matching { it.name != "checkstyleMain" }.configureEach { enabled = false }
 
 jacoco { toolVersion = version("jacoco") }
 

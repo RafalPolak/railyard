@@ -7,7 +7,7 @@ from datetime import timedelta
 import pendulum
 from airflow.sdk import Param, dag, task
 
-from railyard_airflow import assets, forecasts, notifiers, settings
+from railyard_airflow import assets, forecasts, mails, notifiers, settings
 from railyard_airflow.operators.job import RailyardJobOperator
 from railyard_airflow.task_groups.ingest import SPARK
 
@@ -38,22 +38,23 @@ TABLES = ["gold.wagon_eta"]
     ),
 )
 def ry14_wagon_eta_planner():
+    """Forecast, audit, publish, export, and a mail if there is something new to worry about."""
+
     def job(task_id, name, outlets=(), **params) -> RailyardJobOperator:
+        """A Spark job whose parameters are the remaining arguments."""
         return RailyardJobOperator(
             task_id=task_id, job=name, params_for_job=params, outlets=list(outlets), **SPARK
         )
 
     @task.short_circuit
     def is_news(wagons: list[dict]) -> bool:
+        """Goes on only if wagons are at risk that were not at risk half an hour ago."""
         return bool(wagons)
 
     @task
     def mail_digest(wagons: list[dict]) -> None:
-        from airflow.providers.smtp.hooks.smtp import SmtpHook
-
-        subject, body = forecasts.digest(wagons)
-        with SmtpHook() as hook:
-            hook.send_email_smtp(to=settings.alert_email(), subject=subject, html_content=body)
+        """One mail about all of them, those with the longest delay first."""
+        mails.send(*forecasts.digest(wagons))
 
     # Reads every table as it was at the time of the run, so clearing it gives the same result.
     plan = job("plan_routes", "wagon-eta-gold", at="{{ params.at or '' }}")

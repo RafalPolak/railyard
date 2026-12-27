@@ -24,3 +24,9 @@ def test_load_doc(monkeypatch, tmp_path):
     assert settings.load_doc("ry99_x") == "### Überholgleis"
     with pytest.raises(FileNotFoundError):
         settings.load_doc("ry98_undocumented")
+
+
+def test_a_job_never_runs_without_a_log(monkeypatch):
+    monkeypatch.setenv("RAILYARD_LOG_FORMAT", "xml")
+    with pytest.raises(ValueError, match="text or json, not 'xml'"):
+        settings.log_format()

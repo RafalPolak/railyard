@@ -9,10 +9,13 @@ import java.util.Optional;
  */
 public sealed interface WagonEvent {
 
+    /** Which wagon. */
     WagonNumber wagon();
 
+    /** Where it happened. */
     LocationCode location();
 
+    /** When it happened, which is not when it was reported. */
     Instant at();
 
     /** The kind of event as a plain name, for formats and tables. */
@@ -28,6 +31,7 @@ public sealed interface WagonEvent {
         RELEASED
     }
 
+    /** The kind of this event. The compiler makes sure that no kind is forgotten. */
     default Type type() {
         return switch (this) {
             case Arrived event -> Type.ARRIVED;
@@ -55,18 +59,22 @@ public sealed interface WagonEvent {
     /** Reached a yard or terminal on a train. */
     record Arrived(WagonNumber wagon, LocationCode location, Instant at, TrainUid train) implements WagonEvent {}
 
+    /** Somebody has looked at the wagon, and it may go on. */
     record Inspected(WagonNumber wagon, LocationCode location, Instant at) implements WagonEvent {}
 
     /** Failed the inspection and waits for repair on the rip track. */
     record BadOrdered(WagonNumber wagon, LocationCode location, Instant at) implements WagonEvent {}
 
+    /** Pushed over the hump, and now rolling to its track. */
     record Humped(WagonNumber wagon, LocationCode location, Instant at) implements WagonEvent {}
 
+    /** Standing on the track where wagons for the same next stop are collected. */
     record Classified(WagonNumber wagon, LocationCode location, Instant at, int track) implements WagonEvent {}
 
     /** Coupled into an outbound train that has not left yet. */
     record Assembled(WagonNumber wagon, LocationCode location, Instant at, TrainUid train) implements WagonEvent {}
 
+    /** Left on a train. */
     record Departed(WagonNumber wagon, LocationCode location, Instant at, TrainUid train) implements WagonEvent {}
 
     /** Handed over to the consignee. */

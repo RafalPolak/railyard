@@ -80,6 +80,7 @@ final class DatabasePublisher implements Publisher {
                 """.formatted(table, first, column);
     }
 
+    /** Creates the tables if they are missing, as an old application would have done long ago. */
     static DatabasePublisher connect(String url, String user, String password) throws IOException {
         try (InputStream ddl = DatabasePublisher.class.getResourceAsStream("/contracts/tms/schema.sql")) {
             Connection connection = DriverManager.getConnection(url, user, password);

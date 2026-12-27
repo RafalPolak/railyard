@@ -35,15 +35,18 @@ def ingest_pipeline(
     def pipeline() -> None:
         @task.short_circuit(multiple_outputs=True)  # type: ignore[untyped-decorator]
         def collect(dag_run: Any = None) -> dict[str, Any] | None:
+            """Lists the files of this domain that nobody has loaded yet. None: skip the rest."""
             return routing.collect("CLASSIFIED", domain, dag_run)
 
         @task.short_circuit
         def quarantine_broken(checked: str, dag_run: Any = None) -> bool:
+            """Sets aside what `validate` has refused, and goes on if good files are left."""
             _, whole = routing.quarantine(checked, dag_run)
             return whole > 0
 
         @task(outlets=list(outlets))  # type: ignore[untyped-decorator]
         def mark_parsed(checked: str, affected: Any, outlet_events: Any = None) -> int:
+            """Books the files as done, and tells the DAGs that listen which days have changed."""
             count = routing.mark_parsed(checked)
             for asset in outlets:
                 outlet_events[asset].extra = {"affected_dates": affected}

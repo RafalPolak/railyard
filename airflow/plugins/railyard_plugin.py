@@ -8,5 +8,7 @@ from railyard_airflow.timetables import FreightWorkingDayTimetable
 
 
 class RailyardPlugin(AirflowPlugin):
+    """What Airflow finds in the plugins folder."""
+
     name = "railyard"
     timetables = (FreightWorkingDayTimetable,)

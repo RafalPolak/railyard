@@ -48,6 +48,7 @@ object YardGold extends SparkJob {
 
     val branch = context.args.branch
     val perDay = daily(visits, known, calendar).persist()
+    log.info(s"${days.head} to ${days.last} from ${visits.count()} visits")
     Tables.YardDay.draft(branch, perDay, $"day" >= days.head)
     val until = days.last.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant
     val tracks = occupancy(visits, known).where($"hour_utc" >= from && $"hour_utc" < until)

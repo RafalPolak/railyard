@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from html import escape
 from typing import Any
 
+from railyard_airflow import mails
+
+#: The reasons of the job ``wagon-eta-gold``, in words for dispatchers
 REASONS = {
     "MISSED_CONNECTION": "misses a connection",
     "TIGHT_CONNECTION": "may miss a connection",
@@ -16,22 +18,17 @@ REASONS = {
 
 
 def digest(wagons: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
-    rows = "".join(
-        "<tr>"
-        + "".join(
-            f"<td>{escape(str(value))}</td>"
-            for value in (
-                wagon["wagon_no"],
-                wagon["consignment_no"],
-                REASONS[wagon["risk_reason"]],
-                wagon.get("eta_ts", "unknown"),
-                wagon.get("planned_eta_ts", "unknown"),
-            )
+    """Subject and body of the mail. The job has chosen the wagons, those with most delay first."""
+    rows = [
+        (
+            wagon["wagon_no"],
+            wagon["consignment_no"],
+            REASONS[wagon["risk_reason"]],
+            # Spark leaves out what is missing: no train leads there, so there is no arrival.
+            wagon.get("eta_ts", "unknown"),
+            wagon.get("planned_eta_ts", "unknown"),
         )
-        + "</tr>"
         for wagon in wagons
-    )
-    names = ("Wagon", "Consignment", "What", "Expected", "Without the trouble")
-    header = "".join(f"<th>{name}</th>" for name in names)
-    subject = f"[railyard] {len(wagons)} more wagons at risk"
-    return subject, f"<table><tr>{header}</tr>{rows}</table>"
+    ]
+    columns = ("Wagon", "Consignment", "What", "Expected", "Without the trouble")
+    return f"[railyard] {len(wagons)} more wagons at risk", mails.table(columns, rows)

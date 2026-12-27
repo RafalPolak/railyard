@@ -33,6 +33,7 @@ final class WeatherFeed {
 
     private WeatherFeed() {}
 
+    /** One instruction for each place with bad weather. */
     static List<FeedItem> items(World world) {
         List<FeedItem> items = new ArrayList<>();
         for (Scenario.Weather weather : world.scenario().weather()) {

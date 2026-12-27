@@ -42,6 +42,7 @@ private[jobs] object FleetDatabase {
       .selectExpr(Seq("wagon_no", "updated_at", s"'$table' AS source_table") ++ columns: _*)
   }
 
+  /** All wagons that the database knows today. */
   def wagonNumbers(context: JobContext): DataFrame = {
     Lineage.reads("tms", Wagon)
     query(context, s"SELECT wagon_no FROM tms.$Wagon")
@@ -76,6 +77,7 @@ private[jobs] object FleetWatermark {
     */
   val Overlap: Duration = Duration.ofMinutes(5)
 
+  /** Up to where a table was read by the last good run, or nothing before the first. */
   def of(context: JobContext, table: String): Option[Instant] =
     Option(context.args.params.path("watermark").get(table)).map(time => Instant.parse(time.asText))
 
@@ -117,11 +119,17 @@ object FleetExtract extends SparkJob {
     }
     newest.foreach(row => watermark.put(row.getString(0), row.getTimestamp(1).toInstant.toString))
     val rows = newest.map(_.getLong(2)).sum
+    newest.foreach { row =>
+      log.info(
+        s"tms.${row.getString(0)}: ${row.getLong(2)} rows, the newest of ${row.getTimestamp(1).toInstant}"
+      )
+    }
     changes.unpersist()
     JobResult(rowsIn = rows, rowsOut = rows, details = Map("watermark" -> watermark))
   }
 }
 
+/** The memory of the fleet: every version of every row that we have ever read. */
 private[jobs] object FleetChanges {
 
   /** A version is the same if it says the same, whenever it was read or written. */
@@ -136,6 +144,7 @@ private[jobs] object FleetChanges {
     "maintenance_status"
   )
 
+  /** Adds what is not recorded yet. */
   def record(changes: DataFrame): Unit = Tables.FleetChanges.insertNew(changes, Key)
 
   /** The changes that are not recorded yet. */
@@ -170,6 +179,11 @@ object FleetScd2 extends SparkJob {
     rebuild(changes, changes.where(fresh).select("wagon_no").distinct())
   }
 
+  /** Works out the history of some wagons again.
+    *
+    * @param changes
+    *   all recorded changes, also those of other wagons
+    */
   def rebuild(changes: DataFrame, wagons: DataFrame): JobResult = {
     val affected = wagons.persist()
     val versions = history(changes.join(affected, Seq("wagon_no"), "left_semi")).persist()
@@ -182,6 +196,7 @@ object FleetScd2 extends SparkJob {
 
   private val Attributes = Seq("type_code", "payload_t", "keeper_code", "maintenance_status")
 
+  /** From single statements to periods without gaps. A wagon has one row per state that it was in. */
   private[jobs] def history(changes: DataFrame): DataFrame = {
     // A correction replaces what the same table said about the same moment
     val sameMoment = Window
@@ -260,6 +275,7 @@ object FleetReconcile extends SparkJob {
     }
     val found = gone.unionByName(back).as[(String, String)].collect().toSeq
     if (found.isEmpty) throw new NoNewData("the fleet is complete")
+    log.info(s"$lost wagons have disappeared, ${found.size - lost} are back")
     val at = context.args.asOf
     val changes = found.map { case (wagon, operation) =>
       FleetChangeRow(

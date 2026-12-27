@@ -9,8 +9,10 @@ import io.railyard.domain.Validation;
  */
 public sealed interface ParseResult<T> {
 
+    /** Where in the file the record is, from 1. */
     long offset();
 
+    /** The record could be read. Whether what it says is true is another question. */
     record Parsed<T>(long offset, T value) implements ParseResult<T> {}
 
     /** @param raw the record as it came, for whoever has to find out what went wrong */

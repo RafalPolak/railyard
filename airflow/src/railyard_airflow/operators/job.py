@@ -6,19 +6,18 @@ import json
 import re
 from collections.abc import Iterable
 from datetime import UTC
-from functools import cached_property
 from typing import Any
 
 from airflow.providers.docker.exceptions import (
     DockerContainerFailedException,
     DockerContainerFailedSkipException,
 )
-from airflow.providers.docker.operators.docker import DockerOperator
 from airflow.sdk.exceptions import AirflowException, AirflowFailException
 from docker.errors import APIError
 
-from railyard_airflow import lineage, settings
+from railyard_airflow import jobs, lineage, settings
 from railyard_airflow.hooks.registry import Registry
+from railyard_airflow.operators.containers import LockedDockerOperator
 
 NO_NEW_DATA = 10
 #: On every job container: whose it is, without the number of the attempt. It begins with the
@@ -81,17 +80,18 @@ def job_environment() -> dict[str, str]:
         ),
         "WAREHOUSE_USER": warehouse.login,
         "WAREHOUSE_PASSWORD": warehouse.password,
+        "RAILYARD_LOG_FORMAT": settings.log_format(),
     }
 
 
-class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
+class RailyardJobOperator(LockedDockerOperator):
     """One job, one container.
 
     Exit codes decide what Airflow does next: 0 success, 10 skip, 20 and 30 fail for good, anything
     else is retried. The result line becomes the XCom, and every run is booked in ``ops.job_runs``.
     """
 
-    template_fields = (*DockerOperator.template_fields, "params_for_job")
+    template_fields = (*LockedDockerOperator.template_fields, "params_for_job")
 
     def __init__(
         self,
@@ -102,13 +102,16 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
         source: str | None = None,
         **kwargs: Any,
     ) -> None:
-        """:param source: connection of a source system. Only jobs that name it get its secrets."""
+        """Prepares the container. It starts in ``execute``.
+
+        :param job: one of the jobs in ``jobs.py``. Its description there becomes that of the task
+        :param image_name: ``ingest-cli`` or ``spark-jobs``
+        :param params_for_job: what only this job has to know. Can contain templates and XComs
+        :param source: connection of a source system. Only jobs that name it get its secrets.
+        """
         defaults = {
-            "docker_url": settings.docker_url(),
+            "doc_md": jobs.WHAT_IT_DOES[job],
             "network_mode": settings.docker_network(),
-            # Docker would look for the directory on the host, not in the Airflow container.
-            "mount_tmp_dir": False,
-            "auto_remove": "force",
             "skip_on_exit_code": NO_NEW_DATA,
             "xcom_all": True,
             # One XCom per field of the result, so that DAGs can use job.output["affected_dates"].
@@ -119,17 +122,8 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
         self.params_for_job = params_for_job
         self.source = source
 
-    @cached_property
-    def cli(self) -> Any:
-        """Docker's client. The operator has no parameters for taking rights away, only for more."""
-        client = super().cli
-        create = client.create_host_config
-        client.create_host_config = lambda **settings: create(
-            **settings, cap_drop=["ALL"], security_opt=["no-new-privileges:true"], pids_limit=2048
-        )
-        return client
-
     def execute(self, context: Any) -> dict[str, Any] | None:
+        """Starts the container, waits for it, and tells Airflow in its own words how it ended."""
         ti, dag_run = context["ti"], context["dag_run"]
         # Mapped tasks have the same name, and each of them is a run of its own.
         task_id = ti.task_id if ti.map_index < 0 else f"{ti.task_id}[{ti.map_index}]"
@@ -148,15 +142,18 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
         self._private_environment = job_environment()
         if self.source:
             self._private_environment |= source_environment(self.source)
+        self.log.info("job %s as %s, for %s: %s", self.job, job_run_id, as_of, self.command[-1])
         lineage.report("START", job_run_id)
         try:
             lines = super().execute(context)
         except DockerContainerFailedSkipException:
+            self.log.info("%s has found nothing to do", self.job)
             Registry().save_job_run(job_run_id, self.job, NO_NEW_DATA, None)
             lineage.report("ABORT", job_run_id)
             raise
         except DockerContainerFailedException as error:
             code, result = exit_code(error), last_result(error.logs or [])
+            self.log.error("%s has ended with exit code %s", self.job, code)
             Registry().save_job_run(job_run_id, self.job, code, result)
             lineage.report("FAIL", job_run_id, result)
             if code in FINAL:
@@ -167,6 +164,12 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
         result = last_result(lines or [])
         if result is None:
             raise AirflowException(f"{self.job} ended without a result line")
+        self.log.info(
+            "%s is done after %s ms: %s rows in, %s out, %s rejected, days %s",
+            self.job,
+            *(result.get(name) for name in ("duration_ms", "rows_in", "rows_out", "rows_rejected")),
+            ", ".join(result.get("affected_dates", [])) or "none",
+        )
         Registry().save_job_run(job_run_id, self.job, 0, result)
         lineage.report("COMPLETE", job_run_id, result)
         for asset in self.outlets:
@@ -192,6 +195,7 @@ class RailyardJobOperator(DockerOperator):  # type: ignore[misc]
 
 
 def _failures(result: dict[str, Any] | None) -> str:
+    """The checks that have failed, for the message that ends in the mail."""
     checks = (result or {}).get("dq", {}).get("results", [])
     return "; ".join(
         f"{check['dataset']} {check['check']}: {check['observed']}, expected {check['expected']}"

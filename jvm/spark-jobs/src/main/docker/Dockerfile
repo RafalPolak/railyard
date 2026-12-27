@@ -3,8 +3,10 @@
 ARG BASE=railyard/spark-base:dev
 FROM ${BASE}
 
-COPY *.jar lib/*.jar /opt/railyard/lib/
-COPY log4j2.properties /opt/railyard/
+# Writable for nobody but root: a file from Windows would be writable for everybody. The directories get the same
+# rights, and without the x nobody could enter them.
+COPY --chmod=755 *.jar lib/*.jar /opt/railyard/lib/
+COPY --chmod=755 log4j2.properties /opt/railyard/
 
 # As in the base image. Written down, so that a change there cannot make us root.
 USER 185

@@ -21,18 +21,22 @@ public record TrainPath(String uid, String trainNumber, String ru, String days, 
     /** Arrival and departure in seconds after the train left its origin. Equal in between means it does not stop. */
     public record Stop(Location location, int arrival, int departure) {}
 
+    /** Where the train begins. */
     public Location origin() {
         return stops.getFirst().location;
     }
 
+    /** Where it ends. */
     public Location terminus() {
         return stops.getLast().location;
     }
 
+    /** Whether the timetable has the train on this weekday. Changes to single days are not in here. */
     public boolean runsOn(LocalDate date) {
         return days.charAt(date.getDayOfWeek().getValue() - 1) == '1';
     }
 
+    /** The same train at another time. All stops move with it. */
     public TrainPath departingAt(LocalTime newDeparture) {
         return new TrainPath(uid, trainNumber, ru, days, newDeparture, stops);
     }

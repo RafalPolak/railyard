@@ -21,6 +21,7 @@ public record Network(
         List<DelayCode> delayCodes,
         Fleet fleet) {
 
+    /** What a place is for. Wagons change trains in yards, and begin and end their journeys in terminals. */
     public enum Kind {
         YARD,
         TERMINAL,
@@ -28,6 +29,7 @@ public record Network(
         JUNCTION
     }
 
+    /** A company that runs trains and keeps wagons. */
     public record RailwayUndertaking(String code, String name, String country) {}
 
     /**
@@ -52,6 +54,7 @@ public record Network(
             int haltMinutes,
             List<String> reporters) {
 
+        /** The TAF code in two parts. */
         public LocationCode locationCode() {
             return LocationCode.parse(code);
         }
@@ -75,23 +78,44 @@ public record Network(
         }
     }
 
+    /** A line between two places, for both directions, and how long a train needs for it. */
     public record Link(int from, int to, double minutes) {
 
+        /** In either direction. */
         boolean joins(int one, int other) {
             return from == one && to == other || from == other && to == one;
         }
     }
 
+    /**
+     * Trains on the same route. Each departure gets a number of its own, counting up from {@code number} in steps of two.
+     *
+     * @param days Monday to Sunday, {@code 1} = runs
+     */
     public record Service(int number, String ru, List<Integer> route, List<LocalTime> departures, String days) {}
 
+    /**
+     * A kind of wagon.
+     *
+     * @param series the four digits of the wagon number that tell the kind
+     * @param share how many of the fleet are of this kind, in relation to the others
+     */
     public record WagonType(
             String code, String description, String series, double tareT, double payloadT, double lengthM, int share) {}
 
+    /**
+     * A cause of delay.
+     *
+     * @param weight how often it strikes, in relation to the others. 0 = only as a consequence of something else
+     * @param weather whether bad weather makes it more likely
+     */
     public record DelayCode(
             String code, String description, String party, int weight, int medianMinutes, boolean weather) {}
 
+    /** How many wagons there are, within how many hours they appear, and how many fit on a train. */
     public record Fleet(int wagons, int firstReleaseHours, int trainCapacity) {}
 
+    /** The network as it is configured. */
     public static Network load() {
         return Config.YAML.convertValue(Config.read("network.yaml"), Network.class);
     }
@@ -112,6 +136,7 @@ public record Network(
                 new Fleet(fleet.wagons * volume, fleet.firstReleaseHours, fleet.trainCapacity * volume));
     }
 
+    /** By our own number. */
     public Location location(int id) {
         return locations.stream()
                 .filter(location -> location.id == id)
@@ -119,6 +144,7 @@ public record Network(
                 .orElseThrow(() -> new IllegalArgumentException("no location " + id));
     }
 
+    /** By its TAF code. */
     public Location location(LocationCode code) {
         return locations.stream()
                 .filter(location -> location.code.equals(code.toString()))
@@ -126,10 +152,12 @@ public record Network(
                 .orElseThrow(() -> new IllegalArgumentException("no location " + code));
     }
 
+    /** All places of a kind. */
     public List<Location> locations(Kind kind) {
         return locations.stream().filter(location -> location.kind == kind).toList();
     }
 
+    /** The cause with this code. */
     public DelayCode delayCode(String code) {
         return delayCodes.stream()
                 .filter(delay -> delay.code.equals(code))

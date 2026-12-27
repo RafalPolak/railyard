@@ -26,13 +26,14 @@ services:
     extends: { service: py }
     command: ["pytest"]
     environment:
-      AIRFLOW_CONN_WAREHOUSE: postgresql://test:test@postgres:5432/test
+      AIRFLOW_CONN_WAREHOUSE: postgresql://test@postgres:5432/test
     depends_on:
       postgres: { condition: service_healthy }
 
   postgres:
     image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
-    environment: { POSTGRES_USER: test, POSTGRES_PASSWORD: test }
+    # Without a password: it lives in memory for one test run, and only the network of the tests can reach it.
+    environment: { POSTGRES_USER: test, POSTGRES_HOST_AUTH_METHOD: trust }
     tmpfs: [/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test"]

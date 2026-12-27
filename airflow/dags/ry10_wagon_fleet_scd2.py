@@ -41,17 +41,22 @@ CONSIGNMENT = assets.SILVER["consignment"]
     ),
 )
 def ry10_wagon_fleet_scd2():
+    """Two pipelines from the same database: the fleet, and the consignment notes."""
+
     @task(multiple_outputs=False)
     def read_watermark() -> dict:
+        """How far the last good run has read, per table."""
         return Registry().watermark(PIPELINE)
 
     @task(outlets=[DIM_WAGON])
     def commit_watermark(watermark: dict, run_id=None) -> None:
+        """Only now, when the history has passed its checks, does the next run start from here."""
         Registry().save_watermark(PIPELINE, watermark, run_id)
 
     # Also when nothing has changed: a deletion is exactly what the extract cannot see.
     @task.branch(trigger_rule="none_failed")
     def is_reconciliation_day(params=None, dag_run=None) -> list[str]:
+        """Sunday at 03:00 UTC, or asked for in the trigger form."""
         due = fleet.reconciliation_is_due(dag_run.run_after, params["reconcile"])
         return ["reconcile_deletes"] if due else []
 
@@ -89,10 +94,12 @@ def ry10_wagon_fleet_scd2():
     # The same database, but it has nothing to do with the rest: trouble there does not stop this.
     @task(multiple_outputs=False)
     def read_consignment_watermark() -> str:
+        """How far the last good run has read the consignment notes."""
         return Registry().watermark(CONSIGNMENTS).get("updated_at", "")
 
     @task(outlets=[CONSIGNMENT])
     def commit_consignment_watermark(updated_at: str, run_id=None) -> None:
+        """The next run starts from here."""
         Registry().save_watermark(CONSIGNMENTS, {"updated_at": updated_at}, run_id)
 
     notes = RailyardJobOperator(

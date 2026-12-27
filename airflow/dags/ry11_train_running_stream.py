@@ -8,7 +8,7 @@ import pendulum
 from airflow.sdk import dag, task
 from airflow.sdk.exceptions import AirflowSkipException
 
-from railyard_airflow import assets, notifiers, running, settings
+from railyard_airflow import assets, mails, notifiers, running, settings
 from railyard_airflow.hooks.registry import Registry
 from railyard_airflow.operators.job import RailyardJobOperator
 from railyard_airflow.task_groups.ingest import SPARK
@@ -32,14 +32,18 @@ TRAIN_RUNNING = assets.SILVER["train_running"]
     ),
 )
 def ry11_train_running_stream():
+    """Read, compare with the plan, check, and only then move the watermark."""
+
     @task(multiple_outputs=False)
     def read_watermark() -> dict:
+        """The offsets up to which everything has been worked on."""
         if not settings.streaming_enabled():
             raise AirflowSkipException("the streaming profile is not running")
         return Registry().watermark(PIPELINE)
 
     @task(outlets=[TRAIN_RUNNING])
     def commit_watermark(watermark: dict, affected, run_id=None, outlet_events=None) -> None:
+        """Only now does the next run start behind these messages."""
         Registry().save_watermark(PIPELINE, watermark, run_id)
         outlet_events[TRAIN_RUNNING].extra = {"affected_dates": affected}
 
@@ -47,6 +51,7 @@ def ry11_train_running_stream():
     # have come long ago. So say what has happened: the past was worked out again (as after ry16).
     @task(outlets=[assets.REPROCESSED])
     def announce_late_timetable(days: list[str] | None, outlet_events=None) -> None:
+        """Tells `ry13` about days whose trains have only now got a plan, and so a delay."""
         if not days:
             raise AirflowSkipException("all trains had their timetable in time")
         outlet_events[assets.REPROCESSED].extra = {
@@ -56,15 +61,13 @@ def ry11_train_running_stream():
 
     @task.short_circuit
     def detect_running_anomalies(anomalies: list[dict]) -> bool:
+        """Goes on only if a train has suddenly lost much time."""
         return bool(anomalies)
 
     @task
     def notify(anomalies: list[dict]) -> None:
-        from airflow.providers.smtp.hooks.smtp import SmtpHook
-
-        subject, body = running.alert(anomalies)
-        with SmtpHook() as hook:
-            hook.send_email_smtp(to=settings.alert_email(), subject=subject, html_content=body)
+        """One mail for the dispatchers about all of these trains."""
+        mails.send(*running.alert(anomalies))
 
     stream = RailyardJobOperator(
         task_id="stream_to_bronze",

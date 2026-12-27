@@ -131,3 +131,4 @@ Trigger it again: nothing is sent twice.
 | `docs/adr` | Why things are the way they are |
 | `docs/runbooks` | What to do when [a mail has arrived](docs/runbooks/alarms.md), [something is away](docs/runbooks/outages.md) or [the stack does not start](docs/runbooks/local-stack.md) |
 | `docs/performance.md` | How long everything takes, and how much memory |
+| `docs/security.md` | What is protected, and what has to change before others may use it |

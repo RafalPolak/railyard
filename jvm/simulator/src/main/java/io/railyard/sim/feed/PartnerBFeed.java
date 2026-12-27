@@ -29,6 +29,7 @@ final class PartnerBFeed {
 
     private PartnerBFeed() {}
 
+    /** One file for each quarter of an hour in which partner B has something to report. */
     static List<FeedItem> items(World world, Faults faults) {
         List<FeedItem> items = new ArrayList<>();
         Map<LocalDate, Integer> filesPerDay = new HashMap<>();

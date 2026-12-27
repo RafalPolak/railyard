@@ -22,6 +22,8 @@ Identifier = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)?
 
 
 class _Rule(BaseModel):
+    """Unknown keys are mistakes, and nobody changes an expectation at runtime."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
@@ -38,6 +40,7 @@ class Freshness(_Rule):
 
     @model_validator(mode="after")
     def one_of_both(self) -> Freshness:
+        """YAML cannot say "one of these two", so it is said here."""
         if (self.asset is None) == (self.source is None):
             raise ValueError("give either asset or source")
         if (self.max_age is None) == (self.daily_by is None):
@@ -46,6 +49,7 @@ class Freshness(_Rule):
 
     @property
     def subject(self) -> str:
+        """How findings and mails call it."""
         return self.asset or f"files from {self.source}"
 
 
@@ -68,6 +72,8 @@ class Quarantine(_Rule):
 
 
 class Slos(_Rule):
+    """The whole file."""
+
     freshness: tuple[Freshness, ...]
     volumes: tuple[Volume, ...]
     quarantine: Quarantine
@@ -93,10 +99,12 @@ class Finding:
     expected: str
 
     def as_dict(self) -> dict[str, str]:
+        """For XCom and the scorecard."""
         return asdict(self)
 
 
 def _length(span: timedelta) -> str:
+    """As people say it: ``35 min``, ``3 h 05 min``, ``4 days``."""
     hours, minutes = divmod(int(span.total_seconds()) // 60, 60)
     if hours >= 48:
         return f"{hours // 24} days"
@@ -170,6 +178,8 @@ def share(rule: Quarantine, subject: str, refused: int, total: int) -> Finding |
 
 @dataclass(frozen=True)
 class Alerts:
+    """What has to be told now. ``page`` is for alarms, ``digest`` for everything that can wait."""
+
     page: list[dict[str, str]]
     digest: list[dict[str, str]]
 

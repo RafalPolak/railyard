@@ -1,6 +1,7 @@
 package io.railyard.jobs
 
 import java.time.LocalDate
+import scala.jdk.CollectionConverters._
 
 import io.railyard.jobs.SimulatedFeeds.Harsh
 import io.railyard.spark.{JobResult, LakeTable}
@@ -58,6 +59,19 @@ class ReprocessTest extends ReprocessSuite {
 
   test("wagon events: the same past gives the same events, and damage is repaired and can come back") {
     ingest(Harsh, "wagon_events", Harsh.of("wagon_events"))
+
+    // --- What came too late for the daily run counts now, and nothing gets lost by that
+    def tooLate: Long =
+      table("bronze.wagon_events_rejects").where("reason_code = 'LATE_BEYOND_WINDOW'").count()
+    tooLate should be > 0L
+    val first = prepare("wagon_events")
+    rebuild("wagon_events", allDays)
+    val more = compare("wagon_events", allDays).details("changes").elements().asScala.toSeq
+    val ofReports = more.filter(_.get("table").asText == "silver.wagon_event_report")
+    ofReports.map(_.get("removed").asLong).sum shouldBe 0
+    ofReports.map(_.get("added").asLong).sum should be > 0L
+    finish("wagon_events", first)
+    tooLate shouldBe 0
     val good = content(events)
     val reports = content("silver.wagon_event_report")
 

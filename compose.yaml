@@ -20,7 +20,8 @@ x-airflow: &airflow
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?run "just init" first}
-    # The sentinel (ry15) looks at runs through the API, and can only look.
+    # User and role, not user and password: those are in .env. The sentinel (ry15) looks at runs through the API,
+    # and can only look.
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin,sentinel:viewer
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/simple_auth_passwords.json
     AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:?}
@@ -65,6 +66,8 @@ x-airflow: &airflow
     RAILYARD_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-railyard}_jobs
     RAILYARD_PLATFORM_NETWORK: ${COMPOSE_PROJECT_NAME:-railyard}_platform
     RAILYARD_ALERT_EMAIL: ${ALERT_EMAIL:-yardmaster@railyard.test}
+    # For the job containers that Airflow starts (ADR-0020)
+    RAILYARD_LOG_FORMAT: ${RAILYARD_LOG_FORMAT:-text}
   volumes: &airflow-volumes
     # Shared so the API server can show the logs of tasks that ran in the scheduler.
     - airflow-logs:/opt/airflow/logs
@@ -213,6 +216,7 @@ services:
   db-migrate:
     image: flyway/flyway:13.15-alpine@sha256:599eed0aef99257a16197d83c124af7598f1ccc5a49707b837c3cad1d58c2cd9
     security_opt: *locked
+    cap_drop: [ALL]
     command: ["migrate"]
     environment:
       FLYWAY_URL: jdbc:postgresql://warehouse-postgres:5432/warehouse
@@ -229,6 +233,9 @@ services:
   seaweedfs:
     image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     security_opt: *locked
+    cap_drop: [ALL]
+    # It begins as root, gives the data to its own user, and becomes that user.
+    cap_add: [CHOWN, SETGID, SETUID]
     restart: unless-stopped
     command:
       - mini
@@ -319,6 +326,7 @@ services:
       SIM_WEATHER_URL: http://wiremock:8080
       SIM_S3_URL: http://seaweedfs:8333
       SIM_TRUTH_BUCKET: railyard-truth
+      RAILYARD_LOG_FORMAT: ${RAILYARD_LOG_FORMAT:-text}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?}
     volumes: ["sftp-known-hosts:/known-hosts:ro"]
@@ -355,6 +363,7 @@ services:
   wiremock:
     image: wiremock/wiremock:3.13.3-1-alpine@sha256:4bba8a13dcdbd2e822f204fc3920527655db766e43758f91e5a65a2dbe5fbea2
     security_opt: *locked
+    cap_drop: [ALL]
     restart: unless-stopped
     command: ["--disable-gzip"]
     volumes: ["./infra/wiremock/mappings:/home/wiremock/mappings:ro"]
@@ -370,6 +379,7 @@ services:
   kafka:
     image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     security_opt: *locked
+    cap_drop: [ALL]
     profiles: [streaming]
     restart: unless-stopped
     environment:
@@ -399,6 +409,7 @@ services:
   kafka-init:
     image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     security_opt: *locked
+    cap_drop: [ALL]
     profiles: [streaming]
     entrypoint: ["sh", "-c"]
     command:
@@ -415,6 +426,7 @@ services:
   mailpit:
     image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     security_opt: *locked
+    cap_drop: [ALL]
     restart: unless-stopped
     networks: [platform]
     healthcheck:
@@ -429,6 +441,7 @@ services:
   prometheus:
     image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     security_opt: *locked
+    cap_drop: [ALL]
     profiles: [observability]
     restart: unless-stopped
     command:
@@ -451,6 +464,7 @@ services:
   grafana:
     image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     security_opt: *locked
+    cap_drop: [ALL]
     profiles: [observability]
     restart: unless-stopped
     environment:
@@ -484,8 +498,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: marquez
-      # Fixed in the configuration of the Marquez image. Only the lineage network can reach it.
-      POSTGRES_PASSWORD: marquez
+      POSTGRES_PASSWORD: ${MARQUEZ_DB_PASSWORD:?run "just init" again}
       POSTGRES_DB: marquez
     volumes: ["marquez-db:/var/lib/postgresql/data"]
     networks: [lineage]
@@ -494,12 +507,14 @@ services:
   marquez:
     image: marquezproject/marquez:0.51.1@sha256:0721c976cff17d8b14f7949d85d6dac9c7ea37cb9fe857caa19833730fcb1a50
     security_opt: *locked
+    cap_drop: [ALL]
     profiles: [lineage]
     restart: unless-stopped
     environment:
+      MARQUEZ_CONFIG: /etc/marquez/marquez.yml
       POSTGRES_HOST: marquez-db
-      # Its full-text search would need an OpenSearch of its own.
-      SEARCH_ENABLED: "false"
+      POSTGRES_PASSWORD: ${MARQUEZ_DB_PASSWORD:?}
+    volumes: ["./infra/marquez/marquez.yml:/etc/marquez/marquez.yml:ro"]
     networks: [lineage, platform]
     depends_on:
       marquez-db: { condition: service_healthy }
@@ -514,6 +529,7 @@ services:
   marquez-web:
     image: marquezproject/marquez-web:0.51.1@sha256:7312112ca0e611b0a37b00d3da6a677485ae4a97622b23d3ae24d849a927868b
     security_opt: *locked
+    cap_drop: [ALL]
     profiles: [lineage]
     restart: unless-stopped
     environment:
@@ -535,6 +551,7 @@ services:
   e2e: &e2e
     image: railyard/airflow:test
     security_opt: *locked
+    cap_drop: [ALL]
     profiles: [e2e]
     entrypoint: ["/entrypoint", "python", "-m", "pytest", "-p", "no:cacheprovider"]
     command: ["/e2e/golden"]
@@ -577,6 +594,7 @@ services:
   lake-check:
     image: railyard/spark-jobs:dev
     security_opt: *locked
+    cap_drop: [ALL]
     profiles: [e2e]
     entrypoint: ["bash", "/e2e/lake_check.sh"]
     command: ["dst_weekend"]

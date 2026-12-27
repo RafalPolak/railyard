@@ -21,6 +21,7 @@ final class Truth {
 
     private Truth() {}
 
+    /** File name to content. */
     static Map<String, byte[]> files(World world, List<Faults.Injected> faults, List<FeedItem.RowChange> fleet) {
         Map<String, Csv> files = new TreeMap<>();
         files.put("wagon_events.csv", wagonEvents(world));
@@ -91,6 +92,7 @@ final class Truth {
 
     /** From arrival to departure. A wagon that is still there at the end has no departure. */
     private static Csv yardVisits(World world) {
+        /** Filled in while the events pass by. */
         final class Visit {
             private final WagonNumber wagon;
             private final int yard;

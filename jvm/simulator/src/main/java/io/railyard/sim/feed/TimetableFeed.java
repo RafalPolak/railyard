@@ -25,6 +25,7 @@ final class TimetableFeed {
 
     private TimetableFeed() {}
 
+    /** One file for each evening, from the one before the simulation begins. */
     static List<FeedItem> items(World world, Faults faults) {
         // The timetable year started before the simulation, as in real life.
         LocalDate validFrom = world.start().minusMonths(3);

@@ -59,6 +59,7 @@ final class Faults {
         return struck;
     }
 
+    /** For how bad it gets. A stream of its own, so that faults do not change what really happens. */
     Rng rng() {
         return rng;
     }

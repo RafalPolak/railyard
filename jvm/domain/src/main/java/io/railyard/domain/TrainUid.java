@@ -18,6 +18,7 @@ public record TrainUid(String trainNumber, LocalDate originDepartureDate) {
         }
     }
 
+    /** Reads what {@link #toString()} writes. */
     public static TrainUid parse(String text) {
         int slash = text.indexOf('/');
         if (slash < 0) {
@@ -30,6 +31,7 @@ public record TrainUid(String trainNumber, LocalDate originDepartureDate) {
         }
     }
 
+    /** The same for data from outside, where a mistake is a value and not an exception. */
     public static Validation<DataError, TrainUid> validate(String text) {
         return DataError.check(DataError.Reason.INVALID_TRAIN_UID, () -> parse(text));
     }

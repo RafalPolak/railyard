@@ -16,6 +16,8 @@ from railyard_airflow.timetables import FreightWorkingDayTimetable
 
 CONFIG = partners.load(Path(__file__).parent / "config" / "partners.yaml")
 PARTNERS = {partner.name: partner for partner in CONFIG.partners}
+#: Company to mailbox
+NAMES = {partner.company: partner.name for partner in CONFIG.partners}
 WORKING_DAYS = FreightWorkingDayTimetable(
     timezone=CONFIG.calendar.timezone, at=CONFIG.calendar.at, holidays=CONFIG.calendar.holidays
 )
@@ -43,37 +45,41 @@ WORKING_DAYS = FreightWorkingDayTimetable(
     deadline=notifiers.deadline(timedelta(hours=2), "Partners expect their reports by eight."),
 )
 def ry18_partner_outbound():
+    """Wait for the figures, then the same four steps for every partner."""
+
     @task(multiple_outputs=True)
     def choose_period(params=None, dag_run=None) -> dict[str, str]:
-        if params["day"]:
-            noon = pendulum.parse(params["day"], tz=WORKING_DAYS.timezone).add(hours=12)
-            period = WORKING_DAYS.interval_until(noon)
-        else:
-            period = dag_run.data_interval_start, dag_run.data_interval_end
-        start, end = period
-        return {"start": start.isoformat(), "end": end.isoformat()}
+        """From one working day at six o'clock to the next: that of this run, or an earlier one."""
+        return outbound.period(WORKING_DAYS, params["day"], dag_run)
 
     # Waits without keeping a worker busy. If the figures do not come at all, somebody has to know.
     @task.sensor(poke_interval=300, timeout=7200, mode="reschedule")
     def figures_are_complete(end: str):
+        """Waits until the figures of the last day are published."""
         return outbound.completeness(pendulum.parse(end))
 
     @task
     def orders(start: str, end: str) -> list[dict]:
+        """What to extract, one order per partner."""
         return outbound.orders(CONFIG.partners, pendulum.parse(start), pendulum.parse(end))
 
     @task_group
     def report(name: str, order: dict):
+        """Extract, pack, deliver, tell."""
+
         @task(map_index_template="{{ task.op_kwargs['name'] }}")
         def package(name: str, extract: dict, end: str) -> dict:
+            """Puts the files into one ZIP, with a manifest that lists rows and checksums."""
             return outbound.package(PARTNERS[name], extract, date.fromisoformat(end[:10]))
 
         @task(retries=3, retry_delay=timedelta(minutes=2))
         def deliver(name: str, parcel: dict, run_id=None) -> str:
+            """Uploads the package. Skipped if it is what the partner has got last."""
             return outbound.deliver(PARTNERS[name], parcel, run_id)
 
         @task
         def tell_partner(name: str, parcel: dict, path: str) -> None:
+            """A mail to the partner: the report is there."""
             outbound.notify(PARTNERS[name], parcel, path)
 
         extract = RailyardJobOperator(
@@ -87,8 +93,5 @@ def ry18_partner_outbound():
     figures_are_complete(period["end"]) >> due
     report.expand_kwargs(due.map(lambda order: {"name": NAMES[order["partner"]], "order": order}))
 
-
-#: Company to mailbox
-NAMES = {partner.company: partner.name for partner in CONFIG.partners}
 
 ry18_partner_outbound()

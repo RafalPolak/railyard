@@ -18,6 +18,7 @@ final class ReferenceFeed {
 
     private ReferenceFeed() {}
 
+    /** All tables, the day before the simulation begins. */
     static List<FeedItem> items(World world) {
         Instant published = world.at(-1, 12);
         List<FeedItem> items = new ArrayList<>();
@@ -45,6 +46,7 @@ final class ReferenceFeed {
         return new FeedItem.RemoteFile(Target.REGISTRY, "ref/" + name, content, FeedItem.Handover.PLAIN, published);
     }
 
+    /** In the order in which they are written. */
     private static Map<String, Csv> tables(Network network) {
         Csv locations = new Csv(
                 ",",

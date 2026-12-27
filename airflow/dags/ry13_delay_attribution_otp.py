@@ -40,13 +40,17 @@ MADE_OF = ["train_running", "delay_reports", "timetables", "wagon_events"]
     ),
 )
 def ry13_delay_attribution_otp():
+    """Punctuality and causes side by side, and one gate that publishes both or neither."""
+
     @task.short_circuit
     def affected_dates(triggering_asset_events=None, params=None, dag_run=None) -> list[str]:
+        """Which days to compute: asked for, changed, or yesterday."""
         return gold.affected_dates(
             triggering_asset_events, params["dates"], dag_run.run_after, MADE_OF
         )
 
     def job(task_id, name, outlets=(), **params) -> RailyardJobOperator:
+        """A Spark job whose parameters are the remaining arguments."""
         return RailyardJobOperator(
             task_id=task_id, job=name, params_for_job=params, outlets=list(outlets), **SPARK
         )
@@ -55,6 +59,7 @@ def ry13_delay_attribution_otp():
 
     @task_group
     def otp():
+        """Were the trains on time?"""
         build = job("compute_train_otp", "otp-gold", affected_dates=dates)
         audit = job(
             "audit_otp",
@@ -67,6 +72,7 @@ def ry13_delay_attribution_otp():
 
     @task_group
     def attribution():
+        """And if not, why?"""
         build = job("attribute_delays", "delay-attribution-gold", affected_dates=dates)
         audit = job(
             "audit_attribution",

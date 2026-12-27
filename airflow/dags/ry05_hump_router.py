@@ -25,20 +25,26 @@ from railyard_airflow.operators.job import RailyardJobOperator
     ),
 )
 def ry05_hump_router():
+    """Classify everything in one go, then one track per domain."""
+
     @task.short_circuit(multiple_outputs=True)
     def collect_pending(dag_run=None) -> dict | None:
+        """Lists the files that nobody has looked at yet."""
         return routing.collect("RECEIVED", None, dag_run)
 
     @task.branch
     def route(counts: dict[str, int]) -> list[str]:
+        """Chooses the tracks that have got files."""
         return routing.tracks(counts)
 
     @task
     def rip_track(checked: str, dag_run=None) -> int:
+        """Sets files aside that nobody recognises, and tells the partner."""
         return routing.quarantine(checked, dag_run)[0]
 
     @task(trigger_rule="none_failed_min_one_success")
     def finalize(counts: dict[str, int]) -> str:
+        """How many files went where, in one line."""
         return ", ".join(f"{count} {track}" for track, count in counts.items())
 
     pending = collect_pending()
@@ -59,6 +65,7 @@ def ry05_hump_router():
 
         @task(task_id=f"promote_{domain}", outlets=[asset])
         def promote(domain: str, checked: str, dag_run=None) -> int:
+            """Copies the files to the track of their domain, and wakes the DAG that waits there."""
             return routing.promote(domain, checked, dag_run)
 
         tracks.append(promote(domain, pending["out"]))

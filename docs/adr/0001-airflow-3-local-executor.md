@@ -7,7 +7,8 @@ We need asset-driven scheduling, deferrable waits and dynamic mapping on one lap
 
 ## Decision
 Airflow 3.4 on Python 3.12, LocalExecutor. Tasks run in the scheduler container, which only launches work: compute
-runs in job containers (0002). CeleryExecutor arrives later as an optional Compose profile.
+runs in job containers (0002). CeleryExecutor was meant to arrive later as an optional Compose profile. It did not: with one
+machine and tasks that only launch work, it would add containers and nothing else (plan §19).
 
 The image is built from the *slim* Airflow image plus the providers in `airflow/requirements.txt`. Versions come from
 Airflow's official constraints file, not from a lock file of our own, because that is the only set Airflow tests.
