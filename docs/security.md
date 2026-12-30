@@ -36,7 +36,8 @@ Everything that partners send is treated as if somebody wanted to harm us:
   others run without any Linux capability. Databases, the FTP and the SFTP server need some to become their own users.
 - Networks are separate: jobs cannot reach Airflow or its database, only the lake, the warehouse and the two sources that they
   read. Only the scheduler, and the chaos tests, can reach Docker, through a proxy that lets only containers and images through.
-- The programs in our images belong to root and cannot be changed from inside, neither can the DAGs.
+- The programs in our images belong to root and cannot be changed from inside, neither can the DAGs. The Airflow image comes with
+  `sudo`, which nobody needs there, so we remove it.
 - Images are pinned by digest, GitHub actions by commit, and the jars that we add to Spark by checksum.
 
 ## What is not protected

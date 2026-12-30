@@ -21,6 +21,8 @@
 - **Fewer rights:** all services run with `no-new-privileges`; our own images also without any Linux capability, and so do job
   containers and *(review)* all services that can do without: only the databases, FTP, SFTP, the Docker proxy and SeaweedFS
   need some. The user is written down in each Dockerfile, even where the base image has set it.
+- **What nobody needs is removed** *(1.0.0)*, if it keeps turning up in the scan: `sudo` in the image of Airflow. An exception
+  has to be renewed for every new hole, a program that is not there has none.
 
 ## Consequences
 - The scan runs every night, not for every change: new findings appear without anybody having changed anything, and they should

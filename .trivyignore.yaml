@@ -5,10 +5,6 @@ vulnerabilities:
       Tools for logging in and changing passwords, from the base images. Our containers have one user, no login and
       no-new-privileges. The next build of the base images has the repaired version.
     expired_at: 2027-01-31
-  - id: CVE-2026-150135
-    statement: >-
-      The log server of sudo, in the base image of Airflow. Nobody starts it, and with no-new-privileges sudo does nothing.
-    expired_at: 2027-01-31
   - id: CVE-2025-47273
     statement: >-
       Concerns easy_install, which nobody calls in a finished image. Airflow's constraints pin this version of setuptools.

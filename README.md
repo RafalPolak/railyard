@@ -5,11 +5,13 @@ FTP, SFTP, Kafka, a database and HTTP APIs, and routes them through a lakehouse 
 
 **Stack:** Airflow 3 · Java 21 · Scala 2.13 on Spark 4.1 · Apache Iceberg · PostgreSQL · Docker Compose
 
-**Status:** All phases of the [plan](docs/PLAN.md) are done: the stack, a simulator that produces the feeds, and eighteen DAGs
-that bring them from FTP, SFTP, Kafka, a database and an HTTP API to audited results: how long wagons wait in the yards,
-which trains were late and why, and when each wagon will arrive. Partners get reports, the past can be corrected, and the
-platform cleans up after itself. A nightly workflow plays storms and partner outages, kills services in the middle of their work,
-and compares the result with what the simulator knows. All of it runs on your machine too.
+**Version:** 1.0.0. The [changelog](CHANGELOG.md) says what is in it, and the [plan](docs/PLAN.md) why it is built this way.
+
+A simulator produces the feeds, and eighteen DAGs bring them from FTP, SFTP, Kafka, a database and an HTTP API to
+audited results: how long wagons wait in the yards, which trains were late and why, and when each wagon will arrive.
+Partners get reports, the past can be corrected, and the platform cleans up after itself. A nightly workflow plays
+storms and partner outages, kills services in the middle of their work, and compares the result with what the simulator
+knows. All of it runs on your machine too.
 
 ## Quick start
 
@@ -128,6 +130,7 @@ Trigger it again: nothing is sent twice.
 | `e2e` | Tests that drive the running stack through its public APIs |
 | `infra` | Configuration of the services |
 | `spikes` | Proofs of the risky integrations, with results |
+| `CHANGELOG.md` | What has changed from version to version |
 | `docs/adr` | Why things are the way they are |
 | `docs/runbooks` | What to do when [a mail has arrived](docs/runbooks/alarms.md), [something is away](docs/runbooks/outages.md) or [the stack does not start](docs/runbooks/local-stack.md) |
 | `docs/performance.md` | How long everything takes, and how much memory |

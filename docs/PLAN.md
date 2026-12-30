@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted on 2026-12-24 with the defaults of §17. All phases are implemented; what they changed is marked *(Phase 0)* to *(Phase 6)*, and what a review of everything changed afterwards is marked *(review)*. [What was planned and not built](#19-what-was-planned-and-not-built) |
+| **Status** | Version 1.0.0 of 2026-12-30, see the [changelog](../CHANGELOG.md). Accepted on 2026-12-24 with the defaults of §17. All phases are implemented; what they changed is marked *(Phase 0)* to *(Phase 6)*, and what a review of everything changed afterwards is marked *(review)*. [What was planned and not built](#19-what-was-planned-and-not-built) |
 | **Date** | 2026-12-18 |
 | **Scope** | Batch and micro-batch data platform for rail freight data (timetables, wagon movements, train running, delays) |
 | **Stack** | Apache Airflow 3.4 · Java 21 · Scala 2.13 / Apache Spark 4.1 · Apache Iceberg · FTP/SFTP · Kafka · PostgreSQL · Docker Compose |
@@ -1232,7 +1232,7 @@ completeness_gate (@task.sensor, reschedule: D-1 gold partitions published and D
 
 ```
 railyard/
-├── README.md                      # quickstart: just init && just up
+├── README.md  CHANGELOG.md        # quickstart and guided tour; what has changed
 ├── justfile
 ├── .env.example
 ├── .gitattributes  .gitignore  .editorconfig  .pre-commit-config.yaml
@@ -1294,6 +1294,8 @@ railyard/
 - Trunk-based development, short-lived branches, Conventional Commits, PR template (tests, coverage, docs, ADR if a decision changed).
 - Pre-commit: ruff (lint + format), gitleaks, zizmor, actionlint, yamllint, hadolint, end-of-file, large-file guard. mypy, Gradle and its format checks run in CI (too slow for a hook).
 - Each DAG's `doc_md` is rendered from `docs/dags/<dag_id>.md`, so the docs have a single source.
+- **Versions** follow Semantic Versioning. What others rely on, and what a new major version may therefore break: the feeds in `contracts/`, the tables in `silver`, `gold` and `mart`, the job contract (ADR-0007), the settings in `.env`, and the files that partners receive. New DAGs, columns and settings with a default are a minor version, everything else is a patch.
+- **A release** is a commit on `main` that sets the version in `airflow/pyproject.toml` and names it in `CHANGELOG.md`. A test compares the two. When CI is green for this commit, it gets the tag: `git tag -a v1.0.0 -m "Railyard 1.0.0"`, then `git push origin v1.0.0`. A tag is never moved: whatever is wrong with a version is repaired in the next one.
 
 ### 14.3 CI pipeline (GitHub Actions)
 

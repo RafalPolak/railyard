@@ -20,6 +20,8 @@ COPY airflow/plugins /opt/airflow/plugins
 COPY airflow/dags /opt/airflow/dags
 # What Airflow reads and runs belongs to root, folders included, so that nothing that runs in here can change it.
 USER root
+# Nobody in here needs the rights of root, so the program that hands them out goes. It had a new hole every few weeks.
+RUN SUDO_FORCE_REMOVE=yes apt-get purge --yes sudo
 RUN chown -R root:root /opt/railyard /opt/airflow/dags /opt/airflow/plugins \
  && chmod -R u=rwX,go=rX /opt/railyard /opt/airflow/dags /opt/airflow/plugins
 # The user `airflow`, as in the base image. Written down, so that a change there cannot make us root.

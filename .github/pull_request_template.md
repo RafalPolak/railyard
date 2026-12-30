@@ -10,4 +10,5 @@
 
 - [ ] `docs/dags`, runbooks and `docs/PLAN.md` still tell the truth
 - [ ] A new ADR, if a decision has changed
+- [ ] `CHANGELOG.md`, if somebody who uses Railyard will notice
 - [ ] New settings are in `.env.example`, and `just init` is mentioned
