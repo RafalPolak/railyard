@@ -3,6 +3,23 @@
 What has changed for somebody who uses Railyard. Versions follow [Semantic Versioning](https://semver.org). The
 [plan](docs/PLAN.md#142-conventions) says what that means here and how a version is released.
 
+## 1.0.1 (2026-12-31)
+
+Newer versions of what we build on. Feeds, tables, settings and reports are the same.
+
+- **In the images:** AWS SDK 2.61.10, and in the simulator also lz4 1.17.1 and snappy 1.1.10.13.
+- **Services:** the newest builds of the SFTP server and of the Docker proxy.
+- **Tests:** MINA 2.2.10 instead of 2.2.4, which has five critical holes. Only the FTP server of the tests uses it, and no image
+  contains it. Also H2 2.6.260, embedded-kafka 3.9.2 and ScalaCheck 1.20.0.
+- **Tools:** Spotless 8.12.0, Checkstyle 14.6.0, scoverage 2.5.3, diff-cover 12.1.2, hadolint 2.20.0 and zizmor 1.34.0.
+  Pre-commit hooks are pinned by commit.
+
+### Good to know
+
+- Marquez 0.51.1 is from March 2025, has known critical holes, and there is no newer version. `just scan` does not show them,
+  because it looks at our own images only. Marquez starts only with `just up-all`: leave it off if you do not need the lineage.
+- **To update:** `just up`. Your data stays.
+
 ## 1.0.0 (2026-12-30)
 
 The first version. It has everything in the [plan](docs/PLAN.md), except for

@@ -48,7 +48,7 @@ jobs:
         # Through the environment: written into the command, the name of a branch could be a command itself.
         env:
           TARGET: ${{ github.base_ref }}
-        run: pipx run diff-cover==12.0.0 reports/coverage.xml --compare-branch "origin/$TARGET" --fail-under 95
+        run: pipx run diff-cover==12.1.2 reports/coverage.xml --compare-branch "origin/$TARGET" --fail-under 95
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

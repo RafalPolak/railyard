@@ -5,7 +5,7 @@ FTP, SFTP, Kafka, a database and HTTP APIs, and routes them through a lakehouse 
 
 **Stack:** Airflow 3 · Java 21 · Scala 2.13 on Spark 4.1 · Apache Iceberg · PostgreSQL · Docker Compose
 
-**Version:** 1.0.0. The [changelog](CHANGELOG.md) says what is in it, and the [plan](docs/PLAN.md) why it is built this way.
+**Version:** 1.0.1. The [changelog](CHANGELOG.md) says what is in it, and the [plan](docs/PLAN.md) why it is built this way.
 
 A simulator produces the feeds, and eighteen DAGs bring them from FTP, SFTP, Kafka, a database and an HTTP API to
 audited results: how long wagons wait in the yards, which trains were late and why, and when each wagon will arrive.

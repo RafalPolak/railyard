@@ -6,6 +6,8 @@
 - **Pinned by digest:** every image in the Compose files and Dockerfiles, and every GitHub action by commit. A tag can be moved to
   other content, a digest cannot. The version stays next to it for people. Renovate proposes updates (`renovate.json`), with
   Spark, Iceberg, Kafka and Jackson as one set (ADR-0003).
+- **Pre-commit hooks by commit too** *(1.0.1)*: they run on the machine of whoever commits, and `zizmor` asks for it since 1.34.
+  `pre-commit autoupdate --freeze` moves them and writes the version next to the commit.
 - **One scanner, Trivy, on the images** as they are deployed. It knows Debian and Ubuntu packages, jars and Python packages, so it
   replaces `pip-audit` and the CycloneDX plugins for Gradle and Python that were planned. `just scan` also writes one list of
   parts (SBOM, CycloneDX) per image.

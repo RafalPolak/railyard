@@ -38,7 +38,7 @@ Everything that partners send is treated as if somebody wanted to harm us:
   read. Only the scheduler, and the chaos tests, can reach Docker, through a proxy that lets only containers and images through.
 - The programs in our images belong to root and cannot be changed from inside, neither can the DAGs. The Airflow image comes with
   `sudo`, which nobody needs there, so we remove it.
-- Images are pinned by digest, GitHub actions by commit, and the jars that we add to Spark by checksum.
+- Images are pinned by digest, GitHub actions and pre-commit hooks by commit, and the jars that we add to Spark by checksum.
 
 ## What is not protected
 

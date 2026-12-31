@@ -180,7 +180,7 @@ services:
       start_interval: 10s
 
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:3.4@sha256:c515059ceacd2c91caae8c89476d2bdd16d5380cd87fd408dabc11a1ba106c78
+    image: tecnativa/docker-socket-proxy:3.4@sha256:4b1720d61e834edd1045a6ea10ed1695d86a61b9e84ea4a4fd07069298cc8fd2
     security_opt: *locked
     restart: unless-stopped
     environment:
@@ -282,7 +282,7 @@ services:
       start_interval: 1s
 
   sftp:
-    image: atmoz/sftp@sha256:cf3fbb95fb4577657af5962164a3dc020df68d56ad416014f5b9fafdec62dbb3
+    image: atmoz/sftp@sha256:2b37e5416a036c567971dcdb6d7de15ef1e6e0b3ff191339f73b39188279c780
     security_opt: *locked
     restart: unless-stopped
     entrypoint: ["sh", "/railyard/entrypoint.sh"]

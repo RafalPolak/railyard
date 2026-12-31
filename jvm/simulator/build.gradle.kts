@@ -41,6 +41,7 @@ dependencies {
     testImplementation(testFixtures(project(":contracts")))
     testImplementation(libs.h2)
     testImplementation(libs.ftpserver)
+    constraints { testImplementation(libs.mina.core) }
     testImplementation(libs.sshd.sftp)
 }
 

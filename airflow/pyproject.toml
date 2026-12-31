@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "railyard-airflow"
 # The version of Railyard as a whole. The changelog has to know it (scripts/test_version.py).
-version = "1.0.0"
+version = "1.0.1"
 description = "Operators, checks and helpers behind the Railyard DAGs"
 requires-python = ">=3.12"
 # Runtime dependencies are Airflow and its providers: see requirements.txt.
